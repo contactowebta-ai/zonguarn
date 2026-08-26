@@ -1,0 +1,12 @@
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
+    environment:
+      # Docker Compose lee automaticamente el archivo .env de este directorio.
+      # Nunca escriba la clave real en este archivo versionado.
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    restart: unless-stopped

@@ -1,0 +1,41 @@
+# Zonguarn V1.0 - dependencias del motor de escaneo (Fase 1)
+
+# Parseo de certificados X.509 (scanner_core). Necesario para leer un
+# certificado que el sistema rechaza: ssl.getpeercert() solo devuelve datos si la
+# validacion pasa, por lo que sin esto un certificado expirado no podria
+# diagnosticarse.
+cryptography>=42.0.0,<47.0.0
+
+# Cliente HTTP (headers_core, subdomains_core). Se eligio por sus timeouts
+# granulares por fase (connect / read / write / pool) y por MockTransport, que
+# permite probar el flujo completo sin red.
+httpx>=0.27,<0.29
+
+# ports_core no agrega dependencias: usa el modulo `socket` de la libreria
+# estandar. Se descarto envolver nmap o python-nmap porque exigiria un binario
+# externo instalado en el servidor y no aporta nada sobre un catalogo acotado de
+# puertos, que es todo el alcance de la Fase 1.
+
+# subdomains_core tampoco agrega dependencias: reutiliza httpx para consultar
+# crt.sh. Se descartaron amass, subfinder y sublist3r por el mismo motivo (un
+# binario externo) y porque hacen fuerza bruta de DNS, que envia trafico a la
+# infraestructura del cliente y rompe la promesa de cero friccion.
+
+# --- Capa API (main.py) ---
+# Solo hacen falta para exponer el motor por HTTP. El motor y su CLI funcionan
+# sin ellas, asi que un worker o un cron pueden instalar solo lo de arriba.
+fastapi>=0.115,<0.121
+uvicorn[standard]>=0.30,<0.40
+
+# --- Capa de traduccion con IA (ai_translator.py, Fase 2) ---
+# SDK oficial de OpenAI. El import es diferido dentro del modulo, asi que
+# ai_translator se puede importar y probar sin este paquete: las pruebas inyectan
+# un cliente doble. Solo se necesita para hablar con la API de verdad.
+openai>=1.40,<3
+
+# --- Reportes ejecutivos PDF (pdf_generator.py, Fase 2) ---
+# Jinja2 renderiza la plantilla HTML y WeasyPrint aplica CSS de impresion y
+# genera el PDF. En pruebas se mockea la exportacion para mantener la suite
+# rapida y no depender del motor nativo de renderizado.
+Jinja2>=3.1,<4
+WeasyPrint>=69,<70

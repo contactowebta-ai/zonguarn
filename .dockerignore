@@ -1,0 +1,42 @@
+# Entornos y secretos
+.venv/
+venv/
+env/
+.env
+.env.*
+
+# Python y caches de herramientas
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Pruebas: no forman parte de la imagen de produccion
+tests/
+test_*.py
+
+# Git, IDE y sistema operativo
+.git/
+.gitignore
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Salidas y archivos temporales
+reports/
+out/
+*.pdf
+*.scan.json
+*.log
+*.tmp
+*.temp
+*.swp
+*~
+
+# Archivos de orquestacion que no necesita el build
+docker-compose*.yml

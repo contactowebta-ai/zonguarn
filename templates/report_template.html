@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <title>Reporte ejecutivo de seguridad — {{ domain }}</title>
+  <style>
+    @page {
+      size: A4;
+      margin: 18mm 16mm 20mm;
+      @bottom-right {
+        content: "Página " counter(page) " de " counter(pages);
+        color: #64748b;
+        font-size: 9px;
+      }
+    }
+
+    :root {
+      --ink: #172033;
+      --muted: #5e6b82;
+      --line: #dbe2ec;
+      --surface: #f6f8fb;
+      --brand: #173b67;
+      --signal: {{ color_semaforo }};
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      color: var(--ink);
+      font-family: Arial, Helvetica, sans-serif;
+      font-size: 11px;
+      line-height: 1.5;
+    }
+
+    .header {
+      border-bottom: 2px solid var(--brand);
+      margin-bottom: 22px;
+      padding-bottom: 14px;
+    }
+
+    .eyebrow {
+      color: var(--brand);
+      font-size: 9px;
+      font-weight: 700;
+      letter-spacing: 1.2px;
+      margin: 0 0 4px;
+      text-transform: uppercase;
+    }
+
+    h1 {
+      font-size: 25px;
+      line-height: 1.2;
+      margin: 0;
+    }
+
+    .domain {
+      color: var(--muted);
+      font-size: 13px;
+      margin: 5px 0 0;
+    }
+
+    .score-panel {
+      align-items: center;
+      background: var(--surface);
+      border-left: 6px solid var(--signal);
+      display: flex;
+      justify-content: space-between;
+      margin: 0 0 24px;
+      padding: 16px 18px;
+    }
+
+    .score-copy h2 {
+      font-size: 15px;
+      margin: 0 0 4px;
+    }
+
+    .score-copy p {
+      color: var(--muted);
+      margin: 0;
+    }
+
+    .score {
+      color: var(--signal);
+      font-size: 34px;
+      font-weight: 700;
+      line-height: 1;
+      text-align: right;
+    }
+
+    .score small {
+      color: var(--muted);
+      display: block;
+      font-size: 9px;
+      font-weight: 400;
+      margin-top: 4px;
+      text-transform: uppercase;
+    }
+
+    .section-title {
+      font-size: 17px;
+      margin: 0 0 12px;
+    }
+
+    .finding {
+      border: 1px solid var(--line);
+      border-top: 4px solid var(--signal);
+      break-inside: avoid;
+      margin: 0 0 14px;
+      padding: 14px 16px;
+    }
+
+    .finding h3 {
+      font-size: 14px;
+      margin: 0 0 8px;
+    }
+
+    .label {
+      color: var(--brand);
+      font-size: 9px;
+      font-weight: 700;
+      letter-spacing: .7px;
+      margin: 11px 0 4px;
+      text-transform: uppercase;
+    }
+
+    .finding p { margin: 0; }
+
+    ol {
+      margin: 4px 0 0;
+      padding-left: 20px;
+    }
+
+    li { margin-bottom: 4px; }
+
+    .empty {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      color: var(--muted);
+      padding: 18px;
+    }
+
+    .footer-note {
+      border-top: 1px solid var(--line);
+      color: var(--muted);
+      font-size: 9px;
+      margin-top: 22px;
+      padding-top: 10px;
+    }
+  </style>
+</head>
+<body>
+  <header class="header">
+    <p class="eyebrow">Zonguarn · Reporte ejecutivo</p>
+    <h1>Estado de seguridad perimetral</h1>
+    <p class="domain">{{ domain }}</p>
+  </header>
+
+  <section class="score-panel">
+    <div class="score-copy">
+      <h2>Security Score</h2>
+      <p>Resumen de los hallazgos confirmados por el motor de escaneo.</p>
+    </div>
+    <div class="score">
+      {% if score is not none %}{{ score }}{% else %}N/D{% endif %}
+      <small>{% if score is not none %}de 100{% else %}no medido{% endif %}</small>
+    </div>
+  </section>
+
+  <main>
+    <h2 class="section-title">Prioridades de acción</h2>
+
+    {% for hallazgo in hallazgos_traducidos %}
+    <article class="finding">
+      <h3>{{ hallazgo.titulo_amigable }}</h3>
+
+      <p class="label">Impacto para el negocio</p>
+      <p>{{ hallazgo.impacto_negocio }}</p>
+
+      <p class="label">Plan de acción para el MSP</p>
+      <ol>
+        {% for paso in hallazgo.plan_de_accion %}
+        <li>{{ paso }}</li>
+        {% endfor %}
+      </ol>
+    </article>
+    {% else %}
+    <p class="empty">No hay hallazgos traducidos para incluir en este reporte.</p>
+    {% endfor %}
+  </main>
+
+  <p class="footer-note">
+    Este documento traduce hallazgos técnicos ya confirmados. La capa de IA no
+    diagnostica vulnerabilidades ni modifica su severidad.
+  </p>
+</body>
+</html>

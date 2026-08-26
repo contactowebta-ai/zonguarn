@@ -1,0 +1,629 @@
+"""
+Zonguarn V1.0 - API HTTP
+========================
+
+Expone el motor de escaneo y la traduccion de sus hallazgos como servicios HTTP
+independientes.
+
+Esta capa es deliberadamente delgada: valida la entrada, delega en
+`orchestrator.scan_domain_async` o `ai_translator`, y serializa el resultado.
+Ninguna regla de seguridad vive aqui. El motor puede usarse sin la API (CLI,
+cron, worker) y la API no puede divergir del motor porque no reimplementa nada
+suyo.
+
+Division de responsabilidades
+-----------------------------
+La API define con pydantic **sus propios** contratos (`ScanRequest`,
+`ErrorResponse`) y deja que el reporte lo defina el motor, via
+`DomainScanReport.to_dict()`. Duplicar el esquema del reporte como modelo
+pydantic obligaria a mantener dos definiciones en sincronia, que es exactamente
+el problema que `core_types.py` existe para evitar.
+
+Semantica importante para el consumidor
+--------------------------------------
+Un **HTTP 200 no significa que todo se pudo medir**. El motor nunca aborta: si un
+modulo falla, el reporte llega con ese modulo marcado como no concluyente y el
+bloque `coverage` lo declara. Antes de interpretar el `security_score` hay que
+mirar `coverage.is_complete` y `score_available`; un score `null` significa "no
+evaluable", no "seguro".
+
+Levantar el servidor
+--------------------
+    uvicorn main:app --reload
+
+Documentacion interactiva en http://127.0.0.1:8000/docs
+"""
+
+from __future__ import annotations
+
+import asyncio
+import ipaddress
+import logging
+import os
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from typing import Any, AsyncIterator
+
+from fastapi import FastAPI, HTTPException, Request, status
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from pydantic import AliasChoices, BaseModel, Field, field_validator
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from ai_translator import TranslationSource, translate_findings_to_business_async
+from core_types import Finding, Severity, normalize_domain
+from orchestrator import DomainScanReport, scan_domain_async
+
+logger = logging.getLogger("zonguarn.api")
+
+API_VERSION = "1.0.0"
+API_PREFIX = "/api/v1"
+
+# Cache deliberadamente simple pedido para la Fase 2. Solo contiene los cuatro
+# campos redactados por el LLM; severidad, evidencia y metadatos siguen siendo
+# propiedad del reporte del motor y no deben quedar obsoletos en este cache.
+TRANSLATION_CACHE: dict[str, dict[str, Any]] = {}
+
+
+# ---------------------------------------------------------------------------
+# Configuracion
+# ---------------------------------------------------------------------------
+
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        return max(1, int(os.getenv(name, str(default))))
+    except ValueError:
+        logger.warning("%s no es un entero valido; se usa %s", name, default)
+        return default
+
+
+def _env_float(name: str, default: float) -> float:
+    try:
+        return max(1.0, float(os.getenv(name, str(default))))
+    except ValueError:
+        logger.warning("%s no es un numero valido; se usa %s", name, default)
+        return default
+
+
+MAX_CONCURRENT_SCANS = _env_int("ZONGUARN_MAX_CONCURRENT_SCANS", 4)
+"""Escaneos simultaneos permitidos.
+
+No es una cifra arbitraria: un escaneo lanza los cuatro modulos en paralelo y el
+de puertos abre por si solo hasta 16 sockets, asi que una peticion cuesta del
+orden de 20 hilos. Sin este limite, unas pocas decenas de peticiones agotarian
+los hilos y los descriptores del proceso. Las peticiones que exceden el limite
+esperan turno; no se rechazan.
+"""
+
+SCAN_TIMEOUT_SECONDS = _env_float("ZONGUARN_SCAN_TIMEOUT", 90.0)
+"""Red de seguridad, no el mecanismo principal de control de tiempo.
+
+Cada modulo ya acota su propio presupuesto y todos corren en paralelo, asi que un
+escaneo normal termina bastante antes. Esto solo evita que un fallo en un modulo
+deje una peticion colgada para siempre.
+"""
+
+
+# ---------------------------------------------------------------------------
+# Modelos de la API
+# ---------------------------------------------------------------------------
+
+
+def _reject_non_public_target(hostname: str) -> None:
+    """Rechaza objetivos que no son activos publicos de internet.
+
+    Este endpoint escanea puertos por encargo, asi que sin este control
+    cualquiera podria usar el servicio como escaner contra su red interna o
+    contra el endpoint de metadatos de la nube (169.254.169.254). Se bloquean los
+    literales IP no globales (privados, loopback, link-local, reservados) y los
+    nombres de una sola etiqueta como `localhost`.
+
+    Limitacion conocida: no cubre la reescritura por DNS. Un nombre publico que
+    resuelve a 127.0.0.1 pasa este filtro, porque la resolucion ocurre despues,
+    dentro de cada modulo. Cerrar ese hueco requiere validar la IP ya resuelta en
+    los modulos y queda fuera de la Fase 1.
+    """
+    try:
+        ip = ipaddress.ip_address(hostname)
+    except ValueError:
+        # No es un literal IP: es un nombre de dominio.
+        if "." not in hostname:
+            raise ValueError(
+                "Se requiere un dominio completo; los nombres de una sola "
+                "etiqueta (como 'localhost') no son objetivos validos."
+            ) from None
+        return
+
+    if not ip.is_global:
+        raise ValueError(
+            f"{hostname} no es una direccion publica de internet. Solo se "
+            "escanean activos alcanzables desde internet."
+        )
+
+
+class ScanRequest(BaseModel):
+    """Entrada del escaneo.
+
+    El validador reutiliza `core_types.normalize_domain`, el mismo que usan los
+    cuatro modulos, para que la API no tenga su propia idea de que es un dominio
+    valido. Como efecto secundario el dominio llega al motor ya normalizado
+    (minusculas, sin esquema ni ruta, en punycode si hacia falta).
+    """
+
+    domain: str = Field(
+        ...,
+        description=(
+            "Dominio a evaluar. Se aceptan URLs completas: "
+            "`https://Ejemplo.com/ruta` se normaliza a `ejemplo.com`."
+        ),
+        examples=["ejemplo.com"],
+    )
+
+    tenant_id: str | None = Field(
+        default=None,
+        description="Identificador del cliente o agencia. Se propaga al reporte.",
+    )
+    domain_id: str | None = Field(
+        default=None, description="Identificador del dominio en la base de datos."
+    )
+    scan_id: str | None = Field(
+        default=None, description="Identificador de este escaneo, para trazabilidad."
+    )
+
+    include_details: bool = Field(
+        default=False,
+        description=(
+            "Incluir el resultado crudo de cada modulo. Util para depurar; "
+            "el dashboard y el PDF no lo necesitan."
+        ),
+    )
+
+    @field_validator("domain")
+    @classmethod
+    def _normalizar_dominio(cls, raw: str) -> str:
+        try:
+            hostname, _ = normalize_domain(raw)
+        except ValueError as exc:
+            raise ValueError(str(exc)) from exc
+
+        _reject_non_public_target(hostname)
+        return hostname
+
+
+class FindingTranslationRequest(BaseModel):
+    """Proyeccion ligera de un hallazgo ya confirmado por el motor."""
+
+    finding_code: str = Field(
+        min_length=1,
+        max_length=120,
+        validation_alias=AliasChoices("finding_code", "code"),
+        description=(
+            "Codigo estable emitido por el motor. Se acepta tambien `code`, "
+            "que es el nombre usado por DomainScanReport.to_dict()."
+        ),
+        examples=["SSL_CERT_EXPIRED"],
+    )
+    module: str = Field(min_length=1, max_length=80, examples=["ssl_tls"])
+    severity: Severity
+    title: str = Field(min_length=1, max_length=500)
+    evidence: dict[str, Any] = Field(default_factory=dict)
+    owasp_reference: str = Field(default="", max_length=500)
+
+    @field_validator("finding_code", "module", "title", "owasp_reference")
+    @classmethod
+    def _strip_text(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned and value != "":
+            raise ValueError("no puede contener solo espacios")
+        return cleaned
+
+
+class TranslateRequest(BaseModel):
+    """Hallazgos del motor que deben traducirse sin ejecutar otro escaneo."""
+
+    domain: str = Field(min_length=1, examples=["ejemplo.com"])
+    security_score: int | None = Field(default=None, ge=0, le=100)
+    findings: list[FindingTranslationRequest] = Field(min_length=1, max_length=100)
+    tenant_id: str | None = None
+    domain_id: str | None = None
+    scan_id: str | None = None
+
+    @field_validator("domain")
+    @classmethod
+    def _normalizar_dominio(cls, raw: str) -> str:
+        hostname, _ = normalize_domain(raw)
+        return hostname
+
+
+class BusinessTranslationResponse(BaseModel):
+    finding_code: str
+    titulo_amigable: str
+    impacto_negocio: str
+    plan_de_accion: list[str]
+
+
+class ErrorResponse(BaseModel):
+    """Forma unica de todos los errores de la API."""
+
+    error: str = Field(description="Codigo estable del error, apto para programar contra el.")
+    detail: str = Field(description="Explicacion legible.")
+
+
+class HealthResponse(BaseModel):
+    status: str
+    version: str
+    max_concurrent_scans: int
+
+
+# ---------------------------------------------------------------------------
+# Aplicacion
+# ---------------------------------------------------------------------------
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """Prepara los recursos ligados al event loop.
+
+    El semaforo se crea aqui y no a nivel de modulo a proposito: `asyncio.Semaphore`
+    se ata al primer event loop que lo usa y falla si despues se usa desde otro.
+    Crearlo en el arranque hace que cada ciclo de vida de la app tenga el suyo,
+    que es lo que permite instanciar la app varias veces en las pruebas.
+    """
+    app.state.scan_semaphore = asyncio.Semaphore(MAX_CONCURRENT_SCANS)
+    # El lock evita el cache stampede: dos peticiones simultaneas con el mismo
+    # miss no deben pagar dos llamadas al LLM. Se liga al event loop del lifespan.
+    app.state.translation_cache_lock = asyncio.Lock()
+    logger.info(
+        "Zonguarn API %s lista (escaneos simultaneos: %s, timeout: %.0fs)",
+        API_VERSION,
+        MAX_CONCURRENT_SCANS,
+        SCAN_TIMEOUT_SECONDS,
+    )
+    yield
+
+
+app = FastAPI(
+    title="Zonguarn API",
+    version=API_VERSION,
+    lifespan=lifespan,
+    summary="Monitor continuo de seguridad perimetral externa para PyMEs y canales MSP.",
+    description=(
+        "Escaneo externo sin agentes: certificados SSL/TLS, headers de seguridad, "
+        "puertos expuestos y enumeracion pasiva de subdominios, con un Security "
+        "Score consolidado.\n\n"
+        "**Un HTTP 200 no significa que todo se pudo medir.** El motor nunca "
+        "aborta: si un modulo falla, el reporte lo marca como no concluyente. "
+        "Revise `coverage.is_complete` y `score_available` antes de interpretar "
+        "`security_score`; un score `null` significa *no evaluable*, no *seguro*."
+    ),
+)
+
+
+# ---------------------------------------------------------------------------
+# Manejo de errores
+# ---------------------------------------------------------------------------
+
+
+def _error(status_code: int, code: str, detail: str) -> JSONResponse:
+    return JSONResponse(
+        status_code=status_code,
+        content=ErrorResponse(error=code, detail=detail).model_dump(),
+    )
+
+
+@app.exception_handler(RequestValidationError)
+async def _validation_error_handler(
+    request: Request, exc: RequestValidationError
+) -> JSONResponse:
+    """Convierte los errores de validacion en 400.
+
+    FastAPI devuelve 422 por defecto. Se usa 400 porque para un consumidor de
+    esta API un dominio vacio o mal formado es simplemente una peticion
+    incorrecta, y distinguir 400 de 422 no le aporta nada accionable.
+    """
+    partes = []
+    for error in exc.errors():
+        campo = ".".join(str(p) for p in error.get("loc", ()) if p != "body") or "body"
+        # pydantic prefija con "Value error, " lo que lanza un validador propio.
+        mensaje = str(error.get("msg", "valor invalido")).removeprefix("Value error, ")
+        partes.append(f"{campo}: {mensaje}")
+
+    detalle = "; ".join(partes)
+    logger.info("Peticion rechazada por validacion: %s", detalle)
+    return _error(
+        status.HTTP_400_BAD_REQUEST,
+        "invalid_request",
+        detalle or "La peticion no es valida.",
+    )
+
+
+@app.exception_handler(StarletteHTTPException)
+async def _http_exception_handler(
+    request: Request, exc: StarletteHTTPException
+) -> JSONResponse:
+    """Unifica todos los errores HTTP con el envoltorio propio de la API.
+
+    Se registra sobre la excepcion de Starlette y no sobre la de FastAPI porque
+    las rutas no encontradas y los metodos no permitidos los lanza el router de
+    Starlette: enganchar solo la de FastAPI dejaria esos casos con el formato por
+    defecto y la API tendria dos formas de error.
+    """
+    codigos = {
+        status.HTTP_400_BAD_REQUEST: "invalid_request",
+        status.HTTP_404_NOT_FOUND: "not_found",
+        status.HTTP_405_METHOD_NOT_ALLOWED: "method_not_allowed",
+        status.HTTP_500_INTERNAL_SERVER_ERROR: "internal_error",
+        status.HTTP_504_GATEWAY_TIMEOUT: "scan_timeout",
+    }
+    return _error(
+        exc.status_code,
+        codigos.get(exc.status_code, "error"),
+        str(exc.detail),
+    )
+
+
+@app.exception_handler(Exception)
+async def _unhandled_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    """Ultima red: cualquier excepcion no prevista sale como 500.
+
+    El detalle se registra en el servidor y **no** viaja al cliente. Una traza de
+    pila revela rutas, versiones y estructura interna: es informacion util para
+    un atacante y de ninguna utilidad para el consumidor legitimo.
+    """
+    logger.exception("Error no controlado en %s %s", request.method, request.url.path)
+    return _error(
+        status.HTTP_500_INTERNAL_SERVER_ERROR,
+        "internal_error",
+        "Error interno al procesar la peticion.",
+    )
+
+
+# ---------------------------------------------------------------------------
+# Endpoints
+# ---------------------------------------------------------------------------
+
+
+_SCAN_EXAMPLE: dict[str, Any] = {
+    "domain": "ejemplo.com",
+    "scanned_at": "2026-08-25T21:12:00.123456+00:00",
+    "duration_ms": 8730,
+    "tenant_id": "agencia-01",
+    "security_score": 55,
+    "score_available": True,
+    "max_severity": "critical",
+    "coverage": {"modules_total": 4, "modules_conclusive": 4, "is_complete": True},
+    "modules": {
+        "ssl_tls": {
+            "status": "completed",
+            "is_conclusive": True,
+            "findings_count": 1,
+            "max_severity": "critical",
+            "duration_ms": 234,
+        },
+        "security_headers": {
+            "status": "completed",
+            "is_conclusive": True,
+            "findings_count": 1,
+            "max_severity": "high",
+            "duration_ms": 1186,
+        },
+        "exposed_ports": {
+            "status": "completed",
+            "is_conclusive": True,
+            "findings_count": 0,
+            "max_severity": None,
+            "duration_ms": 4102,
+        },
+        "subdomains": {
+            "status": "completed",
+            "is_conclusive": True,
+            "findings_count": 1,
+            "max_severity": "info",
+            "duration_ms": 8471,
+        },
+    },
+    "findings_summary": {
+        "critical": 1,
+        "high": 1,
+        "medium": 0,
+        "low": 0,
+        "info": 1,
+        "total": 3,
+    },
+    "findings": [
+        {
+            "module": "ssl_tls",
+            "code": "SSL_CERT_EXPIRED",
+            "severity": "critical",
+            "severity_penalty": 30,
+            "title": "El certificado esta expirado",
+            "evidence": {"not_after": "2026-07-01T00:00:00+00:00"},
+            "owasp_reference": "OWASP ASVS 9.1.1",
+        }
+    ],
+}
+
+
+@app.post(
+    f"{API_PREFIX}/scan",
+    summary="Escanea un dominio y devuelve su Security Score",
+    response_description="Reporte consolidado del dominio.",
+    responses={
+        200: {"content": {"application/json": {"example": _SCAN_EXAMPLE}}},
+        400: {"model": ErrorResponse, "description": "Dominio vacio o mal formado."},
+        500: {"model": ErrorResponse, "description": "Error interno del motor."},
+        504: {"model": ErrorResponse, "description": "El escaneo excedio el tiempo maximo."},
+    },
+)
+async def scan(request: Request, payload: ScanRequest) -> dict[str, Any]:
+    """Ejecuta los cuatro modulos de escaneo sobre un dominio.
+
+    El escaneo es sincrono: la respuesta llega cuando termina, tipicamente en
+    unos segundos y como maximo unas decenas. Para volumen alto o para escaneos
+    programados, lo correcto es una cola de trabajos con `202 Accepted` y
+    consulta posterior por `scan_id`; esta version resuelve en linea, que es
+    suficiente para la Fase 1.
+    """
+    semaphore: asyncio.Semaphore = request.app.state.scan_semaphore
+
+    async with semaphore:
+        try:
+            report = await asyncio.wait_for(
+                scan_domain_async(
+                    payload.domain,
+                    tenant_id=payload.tenant_id,
+                    domain_id=payload.domain_id,
+                    scan_id=payload.scan_id,
+                ),
+                timeout=SCAN_TIMEOUT_SECONDS,
+            )
+        except asyncio.TimeoutError:
+            # `wait_for` deja de esperar, pero no cancela el hilo del escaneo:
+            # ese termina por su cuenta cuando sus propios presupuestos expiran.
+            logger.warning(
+                "El escaneo de %s excedio %.0fs", payload.domain, SCAN_TIMEOUT_SECONDS
+            )
+            raise HTTPException(
+                status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+                detail=(
+                    f"El escaneo de {payload.domain} excedio el tiempo maximo de "
+                    f"{SCAN_TIMEOUT_SECONDS:.0f} s."
+                ),
+            ) from None
+        except HTTPException:
+            raise
+        except Exception as exc:
+            # El orquestador ya absorbe los fallos de cada modulo, asi que llegar
+            # aqui significa un defecto del motor, no un dominio problematico.
+            logger.exception("Fallo interno escaneando %s", payload.domain)
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Error interno al ejecutar el escaneo.",
+            ) from exc
+
+    logger.info(
+        "Escaneo de %s: score=%s completo=%s en %s ms",
+        report.domain,
+        report.security_score,
+        report.is_complete,
+        report.duration_ms,
+    )
+    return report.to_dict(include_details=payload.include_details)
+
+
+def _translation_json(item: Any) -> dict[str, Any]:
+    """Proyecta una traduccion al contrato cacheable del endpoint."""
+    return {
+        "finding_code": item.finding_code,
+        "titulo_amigable": item.titulo_amigable,
+        "impacto_negocio": item.impacto_negocio,
+        "plan_de_accion": list(item.plan_de_accion),
+    }
+
+
+def _translation_report(
+    payload: TranslateRequest, missing_codes: set[str]
+) -> DomainScanReport:
+    """Reconstruye solo los hallazgos que necesitan una llamada al LLM."""
+    findings = [
+        (
+            item.module,
+            Finding(
+                code=item.finding_code,
+                severity=item.severity,
+                title=item.title,
+                evidence=item.evidence,
+                owasp_reference=item.owasp_reference,
+            ),
+        )
+        for item in payload.findings
+        if item.finding_code in missing_codes
+    ]
+    return DomainScanReport(
+        domain=payload.domain,
+        scanned_at=datetime.now(timezone.utc),
+        duration_ms=0,
+        security_score=payload.security_score,
+        findings=findings,
+        tenant_id=payload.tenant_id,
+        domain_id=payload.domain_id,
+        scan_id=payload.scan_id,
+    )
+
+
+@app.post(
+    f"{API_PREFIX}/translate",
+    summary="Traduce hallazgos confirmados a lenguaje de negocio",
+    response_model=list[BusinessTranslationResponse],
+    response_description="Una traduccion por cada finding_code distinto.",
+    responses={
+        400: {"model": ErrorResponse, "description": "Payload invalido."},
+        500: {"model": ErrorResponse, "description": "Error interno de traduccion."},
+    },
+)
+async def translate(
+    request: Request, payload: TranslateRequest
+) -> list[dict[str, Any]]:
+    """Combina traducciones cacheadas con una unica llamada para los misses.
+
+    El cache usa `finding_code` como llave, por requisito. El orden de salida es
+    el de la primera aparicion de cada codigo en la peticion.
+    """
+    ordered_codes = list(dict.fromkeys(item.finding_code for item in payload.findings))
+    lock: asyncio.Lock = request.app.state.translation_cache_lock
+
+    async with lock:
+        missing_codes = {
+            code for code in ordered_codes if code not in TRANSLATION_CACHE
+        }
+        transient: dict[str, dict[str, Any]] = {}
+
+        if missing_codes:
+            report = _translation_report(payload, missing_codes)
+            result = await translate_findings_to_business_async(report)
+
+            for item in result.findings:
+                translation = _translation_json(item)
+                transient[item.finding_code] = translation
+                # Un fallback suele indicar una falla temporal del proveedor.
+                # Se devuelve en esta respuesta, pero no se cachea para que la
+                # siguiente peticion pueda reintentar la traduccion real.
+                if item.source == TranslationSource.LLM:
+                    TRANSLATION_CACHE[item.finding_code] = translation
+
+        combined = []
+        for code in ordered_codes:
+            translation = TRANSLATION_CACHE.get(code) or transient.get(code)
+            if translation is not None:
+                combined.append(translation)
+
+    return combined
+
+
+@app.get(
+    "/health",
+    summary="Sonda de salud",
+    response_model=HealthResponse,
+    response_description="Estado del servicio.",
+)
+async def health() -> HealthResponse:
+    """Comprobacion barata para balanceadores y orquestadores de contenedores.
+
+    No toca la red ni el motor a proposito: una sonda que dependiera de crt.sh
+    marcaria el servicio como caido cada vez que un tercero tiene problemas.
+    """
+    return HealthResponse(
+        status="ok",
+        version=API_VERSION,
+        max_concurrent_scans=MAX_CONCURRENT_SCANS,
+    )
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    logging.basicConfig(
+        level=logging.INFO, format="%(levelname)-8s %(name)s: %(message)s"
+    )
+    uvicorn.run(app, host="127.0.0.1", port=8000)

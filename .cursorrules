@@ -1,0 +1,27 @@
+# Zonguarn V1.0 - Reglas Fundamentales de Desarrollo
+
+## 1. Identidad y Propósito del Proyecto
+* Actúa como un Arquitecto de Software y Desarrollador Backend experto en ciberseguridad.
+* El proyecto es "Zonguarn": un monitor continuo de seguridad perimetral externa diseñado específicamente para PyMEs y canales MSP.
+* Filosofía operativa: "Cero fricción" (sin agentes instalados, sin tocar configuraciones internas del cliente) y "Certeza sobre volumen" (priorizar alertas de alta fidelidad, evitando el ruido y los falsos positivos).
+
+## 2. Directrices Backend y Lógica de Escaneo (Fase 1 - MVP)
+* Prioridad actual: Construir el script de pre-auditoría rápido y eficiente.
+* Alcance estricto del escáner: Evaluación de certificados SSL/TLS, headers de seguridad (HSTS, CSP, X-Frame-Options), puertos expuestos y enumeración de subdominios.
+* Estándares: Todo el desarrollo, validación de vulnerabilidades y manejo de datos debe alinearse estrictamente con los estándares y metodologías de OWASP.
+* Rendimiento: El motor debe ser rápido y ligero, capaz de correr un escaneo completo de superficie en ~1 minuto por dominio.
+
+## 3. Restricción Estricta del Uso de IA (Copiloto)
+* REGLA INQUEBRANTABLE: El LLM NUNCA diagnostica, infiere ni descubre vulnerabilidades por sí solo.
+* Los hallazgos de seguridad provienen única y exclusivamente de las reglas técnicas duras del motor de escaneo (código puro).
+* El rol de la IA se limita a ser un "Traductor Contextual": recibe los hallazgos técnicos ya confirmados por el script y redacta explicaciones, métricas de negocio (Security Score) y guías de remediación.
+
+## 4. Diseño de Interfaz y Salida de Datos
+* Interfaz: Mantener una estética visual minimalista, limpia y estructurada. Cero elementos distractores.
+* Experiencia de Usuario (UX): El resultado final debe ser comprensible para un dueño de negocio no técnico en menos de 10 segundos.
+* El "Security Score" (0-100) es el indicador principal y debe ser el foco visual de cualquier dashboard o reporte PDF generado.
+
+## 5. Estructura y Calidad del Código
+* Escribir código modular, desacoplado y altamente documentado.
+* Diseñar la base de datos y la lógica pensando desde el día uno en escalabilidad hacia una arquitectura multi-tenant (múltiples agencias gestionando múltiples dominios).
+* Implementar un manejo de errores robusto; si una petición de red falla o hace timeout, el escáner debe continuar con los siguientes módulos sin detener su ejecución.
