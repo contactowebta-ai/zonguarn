@@ -4,6 +4,7 @@ venv/
 env/
 .env
 .env.*
+*serviceAccountKey.json
 
 # Python y caches de herramientas
 __pycache__/

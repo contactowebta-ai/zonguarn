@@ -1,0 +1,10 @@
+{
+  "description": "Audits public infrastructure against OWASP and NIST standards using deterministic rules and AI to translate findings for enhanced cybersecurity.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}

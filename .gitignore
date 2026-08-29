@@ -20,6 +20,14 @@ out/
 .env
 .env.*
 !.env.example
+*serviceAccountKey.json
+**/serviceAccountKey.json
+
+# Firebase / Node
+functions/node_modules/
+.firebase/
+firebase-debug.log
+firebase-debug.*.log
 
 # Sistema operativo / editor
 .DS_Store

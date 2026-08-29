@@ -42,11 +42,14 @@ import logging
 import os
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, AsyncIterator
 
-from fastapi import FastAPI, HTTPException, Request, status
+from fastapi import FastAPI, HTTPException, Request, Response, status
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import AliasChoices, BaseModel, Field, field_validator
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -94,6 +97,27 @@ de puertos abre por si solo hasta 16 sockets, asi que una peticion cuesta del
 orden de 20 hilos. Sin este limite, unas pocas decenas de peticiones agotarian
 los hilos y los descriptores del proceso. Las peticiones que exceden el limite
 esperan turno; no se rechazan.
+"""
+
+CORS_ORIGINS = [
+    origin.strip()
+    for origin in os.getenv(
+        "ZONGUARN_CORS_ORIGINS",
+        "http://localhost:8000,http://127.0.0.1:8000,"
+        "http://localhost:5500,http://127.0.0.1:5500",
+    ).split(",")
+    if origin.strip()
+]
+"""Origenes del navegador autorizados a llamar a la API.
+
+Por defecto solo los del servidor de desarrollo. La landing se sirve desde este
+mismo proceso en `/`, asi que el camino normal es de mismo origen y no pasa por
+CORS en absoluto.
+
+Abrir `index.html` con doble clic manda `Origin: null` y sera rechazado a
+proposito: `null` tambien lo envia cualquier iframe en sandbox, asi que no es un
+origen que convenga permitir por omision. Para ese caso concreto de desarrollo,
+`ZONGUARN_CORS_ORIGINS=null` lo habilita de forma explicita.
 """
 
 SCAN_TIMEOUT_SECONDS = _env_float("ZONGUARN_SCAN_TIMEOUT", 90.0)
@@ -298,6 +322,220 @@ app = FastAPI(
         "`security_score`; un score `null` significa *no evaluable*, no *seguro*."
     ),
 )
+
+# Sin credenciales: la API no usa cookies ni sesiones, asi que no hay nada que
+# un origen autorizado pueda robar mas alla de lo que ya puede pedir el mismo.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=CORS_ORIGINS,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "Accept"],
+    max_age=600,
+)
+
+PROJECT_ROOT = Path(__file__).resolve().parent
+INDEX_PATH = PROJECT_ROOT / "index.html"
+PRECIOS_PATH = PROJECT_ROOT / "precios.html"
+ACERCA_PATH = PROJECT_ROOT / "acerca-de.html"
+PRIVACIDAD_PATH = PROJECT_ROOT / "privacidad.html"
+TERMINOS_PATH = PROJECT_ROOT / "terminos.html"
+LOGIN_PATH = PROJECT_ROOT / "login.html"
+REGISTRO_PATH = PROJECT_ROOT / "registro.html"
+DASHBOARD_PATH = PROJECT_ROOT / "dashboard.html"
+PAQUETES_PATH = PROJECT_ROOT / "paquetes.html"
+LOGO_PATH = PROJECT_ROOT / "logo-zonguarn.svg"
+FIREBASE_CONFIG_PATH = PROJECT_ROOT / "firebase-config.js"
+AUTH_CLIENT_PATH = PROJECT_ROOT / "auth-client.js"
+PERMISSIONS_PATH = PROJECT_ROOT / "permissions.js"
+STRIPE_PRICES_PATH = PROJECT_ROOT / "stripe-prices.js"
+STATIC_PATH = PROJECT_ROOT / "static"
+
+# Assets de la landing (los logos de los estandares, por ejemplo). Se monta solo
+# si el directorio existe: es opcional y su ausencia no debe romper el arranque
+# de la API, que es lo unico imprescindible.
+if STATIC_PATH.is_dir():
+    app.mount("/static", StaticFiles(directory=STATIC_PATH), name="static")
+else:
+    logger.info("No hay directorio 'static'; no se monta /static.")
+
+
+def _html_page(path: Path, missing: str) -> Response:
+    if not path.is_file():
+        return _error(
+            status.HTTP_404_NOT_FOUND,
+            "not_found",
+            missing,
+        )
+    return FileResponse(
+        path,
+        media_type="text/html; charset=utf-8",
+        headers={"Cache-Control": "no-cache"},
+    )
+
+
+@app.get("/", include_in_schema=False)
+async def landing() -> Response:
+    """Sirve la landing desde el mismo origen que la API.
+
+    Es lo que evita el problema de CORS de raiz: el `fetch` del navegador sale
+    hacia una ruta relativa del mismo host y puerto.
+    """
+    return _html_page(
+        INDEX_PATH,
+        "index.html no esta presente en la imagen; la API sigue disponible en /api/v1.",
+    )
+
+
+@app.get("/precios.html", include_in_schema=False)
+@app.get("/precios", include_in_schema=False)
+async def precios() -> Response:
+    """Sirve la pagina de precios, enlazada desde la barra de la landing."""
+    return _html_page(
+        PRECIOS_PATH,
+        "precios.html no esta presente en la imagen.",
+    )
+
+
+@app.get("/acerca-de.html", include_in_schema=False)
+@app.get("/acerca-de", include_in_schema=False)
+async def acerca_de() -> Response:
+    """Sirve la pagina institucional, enlazada desde la barra y el pie."""
+    return _html_page(
+        ACERCA_PATH,
+        "acerca-de.html no esta presente en la imagen.",
+    )
+
+
+@app.get("/privacidad.html", include_in_schema=False)
+@app.get("/privacidad", include_in_schema=False)
+async def privacidad() -> Response:
+    """Sirve la politica de privacidad, enlazada desde el pie."""
+    return _html_page(
+        PRIVACIDAD_PATH,
+        "privacidad.html no esta presente en la imagen.",
+    )
+
+
+@app.get("/terminos.html", include_in_schema=False)
+@app.get("/terminos", include_in_schema=False)
+async def terminos() -> Response:
+    """Sirve los terminos de servicio, enlazados desde el pie."""
+    return _html_page(
+        TERMINOS_PATH,
+        "terminos.html no esta presente en la imagen.",
+    )
+
+
+@app.get("/login.html", include_in_schema=False)
+@app.get("/login", include_in_schema=False)
+async def login() -> Response:
+    """Sirve la pantalla de inicio de sesion."""
+    return _html_page(
+        LOGIN_PATH,
+        "login.html no esta presente en la imagen.",
+    )
+
+
+@app.get("/registro.html", include_in_schema=False)
+@app.get("/registro", include_in_schema=False)
+async def registro() -> Response:
+    """Sirve la pantalla de alta de cuenta."""
+    return _html_page(
+        REGISTRO_PATH,
+        "registro.html no esta presente en la imagen.",
+    )
+
+
+@app.get("/dashboard.html", include_in_schema=False)
+@app.get("/dashboard", include_in_schema=False)
+async def dashboard() -> Response:
+    """Sirve el panel al que redirige Firebase Auth tras un acceso exitoso."""
+    return _html_page(
+        DASHBOARD_PATH,
+        "dashboard.html no esta presente en la imagen.",
+    )
+
+
+@app.get("/paquetes.html", include_in_schema=False)
+@app.get("/paquetes", include_in_schema=False)
+async def paquetes() -> Response:
+    """Sirve la pagina de checkout con Stripe."""
+    return _html_page(
+        PAQUETES_PATH,
+        "paquetes.html no esta presente en la imagen.",
+    )
+
+
+def _js_file(path: Path, missing: str) -> Response:
+    if not path.is_file():
+        return _error(
+            status.HTTP_404_NOT_FOUND,
+            "not_found",
+            missing,
+        )
+    return FileResponse(
+        path,
+        media_type="text/javascript; charset=utf-8",
+        headers={"Cache-Control": "no-cache"},
+    )
+
+
+@app.get("/firebase-config.js", include_in_schema=False)
+async def firebase_config() -> Response:
+    return _js_file(
+        FIREBASE_CONFIG_PATH,
+        "firebase-config.js no esta presente en la imagen.",
+    )
+
+
+@app.get("/auth-client.js", include_in_schema=False)
+async def auth_client() -> Response:
+    return _js_file(
+        AUTH_CLIENT_PATH,
+        "auth-client.js no esta presente en la imagen.",
+    )
+
+
+@app.get("/permissions.js", include_in_schema=False)
+async def permissions() -> Response:
+    return _js_file(
+        PERMISSIONS_PATH,
+        "permissions.js no esta presente en la imagen.",
+    )
+
+
+@app.get("/stripe-prices.js", include_in_schema=False)
+async def stripe_prices() -> Response:
+    return _js_file(
+        STRIPE_PRICES_PATH,
+        "stripe-prices.js no esta presente en la imagen.",
+    )
+
+
+def _brand_logo() -> Response:
+    """Sirve `logo-zonguarn.svg` desde la raiz del proyecto."""
+    if not LOGO_PATH.is_file():
+        return _error(
+            status.HTTP_404_NOT_FOUND,
+            "not_found",
+            "logo-zonguarn.svg no esta presente en la imagen.",
+        )
+    return FileResponse(
+        LOGO_PATH,
+        media_type="image/svg+xml",
+        headers={"Cache-Control": "no-cache"},
+    )
+
+
+@app.get("/logo-zonguarn.svg", include_in_schema=False)
+async def logo() -> Response:
+    return _brand_logo()
+
+
+@app.get("/Logo Zonguarn/logo-zonguarn.svg", include_in_schema=False)
+async def logo_in_folder() -> Response:
+    return _brand_logo()
 
 
 # ---------------------------------------------------------------------------

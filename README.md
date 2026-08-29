@@ -168,6 +168,108 @@ Invoke-RestMethod -Uri http://127.0.0.1:8000/api/v1/scan -Method Post `
 | --- | --- | --- |
 | `ZONGUARN_MAX_CONCURRENT_SCANS` | `4` | Escaneos simultáneos permitidos |
 | `ZONGUARN_SCAN_TIMEOUT` | `90` | Segundos antes de devolver 504 |
+| `ZONGUARN_CORS_ORIGINS` | orígenes de desarrollo | Orígenes del navegador autorizados, separados por coma |
+
+## Landing page
+
+`index.html` es la interfaz pública: un formulario de dominio, una pantalla de
+progreso y la vista de resultados con el reporte parcialmente bloqueado. No
+tiene build ni dependencias más allá de dos CDN.
+
+### Sistema visual
+
+| Decisión | Valor |
+| --- | --- |
+| Tipografía | Geist para texto, Geist Mono para etiquetas y códigos |
+| Base | Blanco `#ffffff`, bandas `#f5f5f6`, tinta `#09090b`, grises `#71717a` y `#a1a1aa` |
+| Acento | `#ff2d2d`, solo en botones principales y como señal de riesgo |
+| Contenedor | `max-w-shell` (76rem), `rounded-3xl` en tarjetas |
+
+El acento tiene dos usos y ninguno es decorativo. En botones marca la acción
+principal: «Escanear», «Comprar el reporte» y «Desbloquear el reporte». En la
+vista de resultados es semántico: color del score, etiqueta de riesgo, chip de
+severidad crítica y el contador de críticos, que se pinta gris cuando vale cero
+porque un cero en rojo se lee como alarma justo cuando no hay ninguna.
+
+Las secciones se separan con espacio en blanco y bandas de color alternas en
+lugar de líneas divisorias, y las tarjetas son rellenos suaves sin borde. El
+único borde que queda es el del pie.
+
+La sirve el mismo proceso de la API, así que basta con levantar uvicorn y abrir
+la raíz:
+
+```bash
+uvicorn main:app --reload
+# http://127.0.0.1:8000/
+```
+
+Ese es el camino recomendado porque el `fetch` sale hacia una ruta relativa del
+mismo origen y CORS no entra en juego.
+
+Abrir el archivo con doble clic **no funciona**: el navegador manda
+`Origin: null` y la API lo rechaza a propósito, porque ese mismo origen lo envía
+cualquier iframe en sandbox. La página detecta el caso y explica qué hacer en
+pantalla. Si de todas formas lo quiere para una prueba rápida:
+
+```bash
+ZONGUARN_CORS_ORIGINS=null uvicorn main:app --reload
+```
+
+### Logos de los estándares
+
+El carrusel de estándares tiene un hueco de logo por elemento. Para rellenarlo,
+se pone el archivo en `static/logos/` y se pega la ruta dentro de `data-src`:
+
+```html
+<span class="logo-slot" data-logo-slot="nist-csf">
+  <img data-src="/static/logos/nist.svg" alt="" hidden>
+  <svg data-logo-fallback …>…</svg>
+</span>
+```
+
+No hace falta tocar clases ni quitar el `hidden`: el script muestra la imagen
+cuando carga y, si la ruta está mal, deja la marca provisional en su sitio en
+lugar de un icono roto, con un aviso en consola. Se usa `data-src` y no `src`
+porque un `src=""` hace que el navegador pida la propia página como imagen.
+
+`.logo-slot` uniforma la **altura** a 40px y deja el ancho libre hasta 7rem. Es
+deliberado: encajar un logotipo horizontal en una caja de 40px de ancho lo
+dejaría ilegible. El monocromo sale de `filter: grayscale(1)` más opacidad, que
+conserva el detalle interno de cada marca; para una silueta plena, cambiar a
+`grayscale(1) brightness(0)`.
+
+> **Antes de subir los logos oficiales.** OWASP, NIST y CIS son marcas
+> registradas con condiciones de uso propias, y NIST es además una agencia
+> federal estadounidense cuya política prohíbe emplear su nombre o su logo de
+> forma que sugiera respaldo de un producto. Zonguarn mapea sus hallazgos contra
+> estos estándares, que no es lo mismo que estar certificado ni avalado por
+> ellos. El texto actual («hallazgos mapeados contra estándares») describe eso
+> con precisión; los logos empujan la lectura hacia el aval. Conviene revisar
+> las guías de marca de cada organización, o quedarse con los nombres en texto,
+> que es lo que hay ahora y funciona bien visualmente.
+
+### Lo que la landing muestra y lo que no
+
+El score, su color, el titular y los conteos salen del reporte real, no de
+valores fijos. Las consecuencias:
+
+- Un `security_score` nulo se pinta como **N/D** en gris con el texto «no
+  pudimos evaluar este dominio». Nunca se presenta como un buen resultado.
+- Si `coverage.is_complete` es `false`, aparece un aviso indicando cuántos
+  módulos no pudieron medir. Un score parcial no se muestra como completo.
+- El titular se deriva de los hallazgos: solo dice «vulnerabilidades críticas»
+  cuando hay críticos de verdad.
+- Cada módulo de la pantalla de progreso refleja su estado real (`listo` o
+  `no evaluable`), leído de `modules`.
+
+El adelanto bloqueado muestra los tres hallazgos más graves con su código,
+severidad y título técnico. El impacto de negocio y el plan de acción salen
+como esqueletos vacíos, no como texto difuminado: esos campos los produce
+`/api/v1/translate`, que no se llama hasta que hay pago. El muro no es
+cosmético, el dato no ha salido del servidor.
+
+Los precios del HTML son de ejemplo y están marcados con un comentario. El
+botón de compra todavía no tiene checkout conectado y lo dice en pantalla.
 
 ## Uso como librería
 

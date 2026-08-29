@@ -1,0 +1,70 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function currentPlan() {
+      return userDoc().data.plan;
+    }
+
+    // Suba un plan aquí si añade uno nuevo. El número debe coincidir con PLAN_RANK
+    // en permissions.js (starter 1, business 2, agencia 3).
+    function planRank(plan) {
+      return plan == 'agencia' ? 3
+           : plan == 'business' ? 2
+           : plan == 'starter' ? 1
+           : 0;
+    }
+
+    function hasMinPlan(required) {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && planRank(currentPlan()) >= planRank(required);
+    }
+
+    match /users/{uid} {
+      allow read: if isOwner(uid);
+
+      // Alta: el cliente solo puede crearse como starter. Un admin/Cloud Function
+      // es quien debe subir el plan después (Stripe, consola, etc.).
+      allow create: if isOwner(uid)
+        && request.resource.data.plan == 'starter';
+
+      allow update: if isOwner(uid)
+        && request.resource.data.plan == resource.data.plan;
+
+      allow delete: if false;
+    }
+
+    // Ejemplo: reportes ejecutivos / PDF solo Business o Agencia.
+    match /reportes_avanzados/{id} {
+      allow read, write: if hasMinPlan('business');
+    }
+
+    match /customers/{uid} {
+      allow read: if isOwner(uid);
+      allow write: if false;
+
+      match /subscriptions/{id} {
+        allow read: if isOwner(uid);
+        allow write: if false;
+      }
+
+      match /payments/{id} {
+        allow read: if isOwner(uid);
+        allow write: if false;
+      }
+    }
+  }
+}
