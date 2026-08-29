@@ -243,7 +243,20 @@ export function bindAuthUi({ form, googleButton, errorNode, submitButton, onSubm
   }
 
   if (googleButton) {
-    googleButton.addEventListener("click", () => run(signInWithGoogle));
+    googleButton.addEventListener("click", async () => {
+      showError("");
+      setBusy(true);
+      try {
+        await signInWithGoogle();
+      } catch (error) {
+        console.error("Detalle del error de Auth:", error);
+        setBusy(false);
+        if (errorNode) {
+          errorNode.hidden = false;
+          errorNode.innerText = "Error: " + (error.code || error.message);
+        }
+      }
+    });
   }
 
   setBusy(true);
@@ -259,8 +272,12 @@ export function bindAuthUi({ form, googleButton, errorNode, submitButton, onSubm
       });
     })
     .catch((error) => {
+      console.error("Detalle del error de Auth:", error);
       setBusy(false);
-      showError(mapAuthError(error));
+      if (errorNode) {
+        errorNode.hidden = false;
+        errorNode.innerText = "Error: " + (error.code || error.message);
+      }
       watchAuth((user) => {
         resumeAuthenticated(user);
       });
