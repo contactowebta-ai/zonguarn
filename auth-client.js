@@ -3,9 +3,10 @@ import {
   GoogleAuthProvider,
   createUserWithEmailAndPassword,
   getAuth,
+  getRedirectResult,
   onAuthStateChanged,
   signInWithEmailAndPassword,
-  signInWithPopup,
+  signInWithRedirect,
   signOut,
   updateProfile,
 } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js";
@@ -25,6 +26,7 @@ import {
 import { firebaseConfig, isFirebaseConfigured } from "./firebase-config.js";
 
 const DASHBOARD = "dashboard.html";
+const CHECKOUT = "paquetes.html";
 const FUNCTIONS_REGION = "us-central1";
 
 const ERROR_MESSAGES = {
@@ -36,7 +38,7 @@ const ERROR_MESSAGES = {
   "auth/invalid-email": "El correo no tiene un formato válido.",
   "auth/too-many-requests": "Demasiados intentos. Espere un momento e intente de nuevo.",
   "auth/network-request-failed": "No hay conexión. Revise su red e intente de nuevo.",
-  "auth/popup-blocked": "El navegador bloqueó la ventana de Google. Permita ventanas emergentes.",
+  "auth/popup-blocked": "El navegador bloqueó el acceso con Google. Intente de nuevo.",
   "auth/unauthorized-domain": "Este dominio no está autorizado en Firebase Authentication.",
   "auth/operation-not-allowed": "Este método de acceso no está habilitado en Firebase.",
   "auth/invalid-api-key": "La configuración web de Firebase no es válida.",
@@ -100,6 +102,10 @@ export function mapAuthError(error) {
 
 export function goToDashboard() {
   window.location.assign(DASHBOARD);
+}
+
+export function goToCheckout() {
+  window.location.assign(CHECKOUT);
 }
 
 export function watchAuth(callback) {
@@ -176,9 +182,14 @@ export async function signInWithGoogle() {
   const auth = getFirebaseAuth();
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: "select_account" });
-  const credential = await signInWithPopup(auth, provider);
-  await ensureUserProfile(credential.user);
-  return credential.user;
+  await signInWithRedirect(auth, provider);
+}
+
+export async function completeGoogleRedirect() {
+  const result = await getRedirectResult(getFirebaseAuth());
+  if (!result?.user) return null;
+  await ensureUserProfile(result.user);
+  return result.user;
 }
 
 export function bindAuthUi({ form, googleButton, errorNode, submitButton, onSubmit }) {
@@ -201,15 +212,25 @@ export function bindAuthUi({ form, googleButton, errorNode, submitButton, onSubm
     errorNode.textContent = message;
   };
 
+  const resumeAuthenticated = async (user) => {
+    if (!user) return;
+    setBusy(true);
+    try {
+      await ensureUserProfile(user);
+      goToCheckout();
+    } catch (error) {
+      showError(mapAuthError(error));
+      setBusy(false);
+    }
+  };
+
   const run = async (action) => {
     showError("");
     setBusy(true);
     try {
       await action();
-      goToDashboard();
     } catch (error) {
       showError(mapAuthError(error));
-    } finally {
       setBusy(false);
     }
   };
@@ -224,4 +245,24 @@ export function bindAuthUi({ form, googleButton, errorNode, submitButton, onSubm
   if (googleButton) {
     googleButton.addEventListener("click", () => run(signInWithGoogle));
   }
+
+  setBusy(true);
+  completeGoogleRedirect()
+    .then((redirectUser) => {
+      if (redirectUser) {
+        goToCheckout();
+        return;
+      }
+      setBusy(false);
+      watchAuth((user) => {
+        resumeAuthenticated(user);
+      });
+    })
+    .catch((error) => {
+      setBusy(false);
+      showError(mapAuthError(error));
+      watchAuth((user) => {
+        resumeAuthenticated(user);
+      });
+    });
 }

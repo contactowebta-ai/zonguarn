@@ -374,6 +374,7 @@ def _html_page(path: Path, missing: str) -> Response:
     )
 
 
+@app.get("/index.html", include_in_schema=False)
 @app.get("/", include_in_schema=False)
 async def landing() -> Response:
     """Sirve la landing desde el mismo origen que la API.

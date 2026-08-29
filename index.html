@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="es">
+<html lang="es" class="scroll-smooth">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -158,8 +158,8 @@
 
     <div class="flex items-center gap-3 md:gap-8">
       <nav class="hidden items-center gap-9 md:flex" aria-label="Principal">
-        <a href="index.html" class="text-[14px] font-medium text-muted outline-none transition hover:text-ink">Por qué Zonguarn</a>
-        <a href="precios.html" class="text-[14px] font-medium text-muted outline-none transition hover:text-ink">Precios</a>
+        <a href="#diferenciador" class="text-[14px] font-medium text-muted outline-none transition hover:text-ink">Por qué Zonguarn</a>
+        <a href="#precios" class="text-[14px] font-medium text-muted outline-none transition hover:text-ink">Precios</a>
       </nav>
       <div class="flex items-center gap-1 sm:gap-3">
         <a href="login.html" class="rounded-xl px-2 py-2 text-[13px] font-medium text-muted outline-none transition hover:text-ink focus-visible:ring-4 focus-visible:ring-ink/10 sm:px-3 sm:text-[14px]">Iniciar sesión</a>
@@ -360,6 +360,49 @@
           </p>
         </div>
       </div>
+    </div>
+
+    <!-- ───────────────  Precios  ─────────────── -->
+    <div id="precios" class="mx-auto max-w-shell scroll-mt-24 px-6 pb-24 sm:pb-32 lg:px-10">
+      <div data-anim style="--d:80ms">
+        <div class="flex items-center gap-3.5">
+          <span class="h-px w-9 bg-ink/25" aria-hidden="true"></span>
+          <p class="font-mono text-[10px] uppercase tracking-[0.22em] text-muted">Precios</p>
+        </div>
+        <h2 class="mt-8 max-w-3xl text-balance text-[2.25rem] font-extrabold leading-[1.02] tracking-[-0.05em] sm:text-[3.25rem] lg:text-[3.75rem]">
+          Certeza a la medida de tu negocio.
+        </h2>
+        <p class="mt-6 max-w-xl text-pretty text-[17px] leading-[1.7] text-muted">
+          Starter es un pago único. Business y Agencia son suscripciones mensuales,
+          sin contrato forzoso.
+        </p>
+      </div>
+
+      <div data-anim style="--d:160ms" class="mt-14 grid gap-4 md:grid-cols-3">
+        <article class="rounded-3xl bg-canvas p-8">
+          <p class="font-mono text-[10px] uppercase tracking-[0.16em] text-faint">Express</p>
+          <h3 class="mt-3 text-[22px] font-bold tracking-[-0.03em]">Starter</h3>
+          <p class="mt-6 text-[36px] font-extrabold tracking-[-0.05em]">$19</p>
+          <p class="mt-2 font-mono text-[10px] uppercase tracking-[0.14em] text-faint">Pago único</p>
+        </article>
+        <article class="rounded-3xl bg-paper p-8 ring-2 ring-signal">
+          <p class="font-mono text-[10px] uppercase tracking-[0.16em] text-faint">Pro</p>
+          <h3 class="mt-3 text-[22px] font-bold tracking-[-0.03em]">Business</h3>
+          <p class="mt-6 text-[36px] font-extrabold tracking-[-0.05em]">$89</p>
+          <p class="mt-2 font-mono text-[10px] uppercase tracking-[0.14em] text-faint">USD / mes</p>
+        </article>
+        <article class="rounded-3xl bg-canvas p-8">
+          <p class="font-mono text-[10px] uppercase tracking-[0.16em] text-faint">Canal MSP</p>
+          <h3 class="mt-3 text-[22px] font-bold tracking-[-0.03em]">Agencia</h3>
+          <p class="mt-6 text-[36px] font-extrabold tracking-[-0.05em]">$259</p>
+          <p class="mt-2 font-mono text-[10px] uppercase tracking-[0.14em] text-faint">USD / mes</p>
+        </article>
+      </div>
+
+      <a href="paquetes.html"
+        class="mt-10 inline-flex h-12 items-center rounded-2xl bg-ink px-6 text-[15px] font-semibold text-paper outline-none transition hover:bg-ink/90 focus-visible:ring-4 focus-visible:ring-ink/15">
+        Ver paquetes
+      </a>
     </div>
 
     <!-- ───────────────  Preguntas frecuentes  ─────────────── -->
