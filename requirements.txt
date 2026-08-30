@@ -27,6 +27,13 @@ httpx>=0.27,<0.29
 fastapi>=0.115,<0.121
 uvicorn[standard]>=0.30,<0.40
 
+# Checkout y webhooks de Stripe. La clave secreta y el secreto del webhook
+# se leen de STRIPE_SECRET_KEY y STRIPE_WEBHOOK_SECRET, nunca del codigo.
+stripe>=11.0,<15.0
+
+# Admin SDK para escribir el estado de pago en Firestore desde el webhook.
+firebase-admin>=6.6,<8
+
 # --- Capa de traduccion con IA (ai_translator.py, Fase 2) ---
 # SDK oficial de OpenAI. El import es diferido dentro del modulo, asi que
 # ai_translator se puede importar y probar sin este paquete: las pruebas inyectan

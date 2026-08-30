@@ -1,0 +1,254 @@
+"""
+Pagos Stripe para el backend FastAPI.
+
+La clave secreta y el secreto del webhook viven en variables de entorno:
+`STRIPE_SECRET_KEY` y `STRIPE_WEBHOOK_SECRET`. Firestore se actualiza con
+el Admin SDK (`FIREBASE_SERVICE_ACCOUNT_JSON` o credenciales por defecto).
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+from typing import Any
+
+import stripe
+
+logger = logging.getLogger("zonguarn.stripe")
+
+PLAN_BY_PRODUCT = {
+    "prod_VAH61vnYjVVezY": "starter",
+    "prod_VAH72CuOqvoCPh": "business",
+    "prod_VAH7zokiIRrKaw": "agencia",
+}
+
+PLAN_RANK = {
+    "starter": 1,
+    "business": 2,
+    "agencia": 3,
+}
+
+
+def configure_stripe() -> str:
+    secret = os.getenv("STRIPE_SECRET_KEY", "").strip()
+    if not secret:
+        raise RuntimeError("STRIPE_SECRET_KEY no está configurada.")
+    stripe.api_key = secret
+    return secret
+
+
+def _init_firebase() -> Any:
+    import firebase_admin
+    from firebase_admin import credentials, firestore
+
+    if not firebase_admin._apps:
+        raw = os.getenv("FIREBASE_SERVICE_ACCOUNT_JSON", "").strip()
+        if raw:
+            firebase_admin.initialize_app(credentials.Certificate(json.loads(raw)))
+        else:
+            firebase_admin.initialize_app()
+    return firestore.client()
+
+
+def _plan_from_session(session: dict[str, Any]) -> str | None:
+    metadata = session.get("metadata") or {}
+    product_id = metadata.get("productId") or metadata.get("product_id")
+    if product_id in PLAN_BY_PRODUCT:
+        return PLAN_BY_PRODUCT[product_id]
+    return None
+
+
+def _resolve_uid(db: Any, session: dict[str, Any]) -> str | None:
+    metadata = session.get("metadata") or {}
+    uid = (
+        session.get("client_reference_id")
+        or metadata.get("firebaseUID")
+        or metadata.get("uid")
+    )
+    if uid:
+        return str(uid)
+
+    email = _customer_email(session)
+    if not email:
+        return None
+
+    matches = db.collection("users").where("email", "==", email).limit(1).get()
+    if not matches:
+        return None
+    return matches[0].id
+
+
+def _customer_email(session: dict[str, Any]) -> str | None:
+    details = session.get("customer_details") or {}
+    metadata = session.get("metadata") or {}
+    email = (
+        session.get("customer_email")
+        or details.get("email")
+        or metadata.get("customerEmail")
+    )
+    if not email:
+        return None
+    cleaned = str(email).strip()
+    return cleaned or None
+
+
+def _higher_plan(current: str | None, incoming: str | None) -> str | None:
+    if not incoming:
+        return current
+    if not current:
+        return incoming
+    if PLAN_RANK.get(incoming, 0) >= PLAN_RANK.get(current, 0):
+        return incoming
+    return current
+
+
+def apply_checkout_session_completed(session: dict[str, Any]) -> None:
+    """Marca el pago o la suscripción en Firestore para el comprador."""
+    from firebase_admin import firestore
+
+    db = _init_firebase()
+    uid = _resolve_uid(db, session)
+    email = _customer_email(session)
+    if not uid:
+        logger.warning(
+            "checkout.session.completed sin uid ni email reconocible (session=%s)",
+            session.get("id"),
+        )
+        return
+
+    plan = _plan_from_session(session)
+    now = firestore.SERVER_TIMESTAMP
+    customer_ref = db.collection("customers").document(uid)
+    customer_ref.set(
+        {
+            "email": email,
+            "stripeId": session.get("customer"),
+            "lastCheckoutStatus": session.get("payment_status") or "paid",
+            "subscriptionStatus": "active",
+            "updatedAt": now,
+        },
+        merge=True,
+    )
+
+    if session.get("mode") == "subscription" and session.get("subscription"):
+        customer_ref.collection("subscriptions").document(str(session["subscription"])).set(
+            {
+                "status": "active",
+                "stripeStatus": "active",
+                "sessionId": session.get("id"),
+                "email": email,
+                "updatedAt": now,
+            },
+            merge=True,
+        )
+    else:
+        customer_ref.collection("payments").document(str(session.get("id") or "unknown")).set(
+            {
+                "status": session.get("payment_status") or "paid",
+                "amountTotal": session.get("amount_total"),
+                "currency": session.get("currency"),
+                "email": email,
+                "createdAt": now,
+            },
+            merge=True,
+        )
+
+    user_ref = db.collection("users").document(uid)
+    user_snap = user_ref.get()
+    current_plan = user_snap.to_dict().get("plan") if user_snap.exists else None
+    user_update: dict[str, Any] = {
+        "subscriptionStatus": "active",
+        "paidAt": now,
+        "updatedAt": now,
+    }
+    if email:
+        user_update["email"] = email
+    next_plan = _higher_plan(current_plan, plan)
+    if next_plan:
+        user_update["plan"] = next_plan
+    user_ref.set(user_update, merge=True)
+
+
+def apply_stripe_event(event: dict[str, Any] | stripe.Event) -> None:
+    event_type = event.get("type") if isinstance(event, dict) else event["type"]
+    if event_type != "checkout.session.completed":
+        return
+    data = event.get("data") if isinstance(event, dict) else event["data"]
+    session = data.get("object") if isinstance(data, dict) else data["object"]
+    if hasattr(session, "to_dict"):
+        session = session.to_dict()
+    apply_checkout_session_completed(dict(session))
+
+
+def resolve_price_id(*, price_id: str = "", product_id: str = "") -> str:
+    configure_stripe()
+    if price_id.startswith("price_"):
+        return price_id
+    if not product_id.startswith("prod_"):
+        raise ValueError("Falta un productId o priceId de Stripe válido.")
+
+    product = stripe.Product.retrieve(product_id)
+    default_price = product.get("default_price")
+    if isinstance(default_price, str) and default_price.startswith("price_"):
+        return default_price
+    if isinstance(default_price, dict) and default_price.get("id"):
+        return str(default_price["id"])
+
+    listed = stripe.Price.list(product=product_id, active=True, limit=1)
+    data = listed.get("data") if isinstance(listed, dict) else listed.data
+    if data:
+        first = data[0]
+        first_id = first.get("id") if isinstance(first, dict) else first.id
+        if first_id:
+            return str(first_id)
+    raise ValueError(
+        "El producto de Stripe no tiene un precio activo. Asigne un Default price."
+    )
+
+
+def create_checkout_session(
+    *,
+    uid: str,
+    customer_email: str,
+    product_id: str = "",
+    price_id: str = "",
+    success_url: str,
+    cancel_url: str,
+) -> dict[str, str]:
+    configure_stripe()
+    resolved = resolve_price_id(price_id=price_id, product_id=product_id)
+    price = stripe.Price.retrieve(resolved)
+    price_type = price.get("type") if isinstance(price, dict) else price.type
+    mode = "subscription" if price_type == "recurring" else "payment"
+
+    payload: dict[str, Any] = {
+        "mode": mode,
+        "line_items": [{"price": resolved, "quantity": 1}],
+        "client_reference_id": uid,
+        "metadata": {
+            "firebaseUID": uid,
+            "customerEmail": customer_email,
+            "productId": product_id,
+        },
+        "success_url": success_url,
+        "cancel_url": cancel_url,
+        "allow_promotion_codes": True,
+    }
+    if customer_email:
+        payload["customer_email"] = customer_email
+    if mode == "subscription":
+        payload["subscription_data"] = {"metadata": {"firebaseUID": uid}}
+    session = stripe.checkout.Session.create(**payload)
+    session_id = session.get("id") if isinstance(session, dict) else session.id
+    session_url = session.get("url") if isinstance(session, dict) else session.url
+    if not session_id:
+        raise RuntimeError("Stripe no devolvió una sesión de Checkout.")
+    return {"sessionId": str(session_id), "url": str(session_url or "")}
+
+
+def verify_firebase_id_token(token: str) -> dict[str, Any]:
+    from firebase_admin import auth as firebase_auth
+
+    _init_firebase()
+    return firebase_auth.verify_id_token(token)

@@ -11,6 +11,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800;900&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
 
+<script src="https://js.stripe.com/v3/"></script>
 <script src="https://cdn.tailwindcss.com"></script>
 <script>
   tailwind.config = {
@@ -97,8 +98,8 @@
 </main>
 
 <script type="module">
-  import { startCheckoutSession, watchAuth } from './auth-client.js';
-  import { STRIPE_PRICES } from './stripe-prices.js';
+  import { getCurrentUser, startCheckoutSession, watchAuth } from './auth-client.js';
+  import { STRIPE_PRODUCTS } from './stripe-prices.js';
 
   const note = document.getElementById('checkout-note');
   const params = new URLSearchParams(window.location.search);
@@ -117,15 +118,16 @@
 
   document.querySelectorAll('[data-plan]').forEach((button) => {
     button.addEventListener('click', async () => {
-      if (!currentUser) {
+      const user = getCurrentUser() || currentUser;
+      if (!user) {
         window.location.assign('login.html');
         return;
       }
 
       const plan = button.getAttribute('data-plan');
-      const priceId = STRIPE_PRICES[plan];
-      if (!priceId || priceId.startsWith('price_REPLACE')) {
-        showNote('Falta el Price ID de Stripe en stripe-prices.js.');
+      const productId = STRIPE_PRODUCTS[plan];
+      if (!productId || !productId.startsWith('prod_')) {
+        showNote('Falta el Product ID de Stripe en stripe-prices.js.');
         return;
       }
 
@@ -135,10 +137,10 @@
       showNote('Creando sesión de Stripe…');
 
       try {
-        await startCheckoutSession(priceId);
+        await startCheckoutSession(productId);
       } catch (error) {
         const code = error?.code || error?.message;
-        if (code === 'unauthenticated' || code === 'functions/unauthenticated') {
+        if (code === 'unauthenticated') {
           window.location.assign('login.html');
           return;
         }

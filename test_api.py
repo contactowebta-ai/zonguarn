@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import unittest
 from datetime import datetime, timezone
 from unittest import mock
@@ -39,6 +40,7 @@ from orchestrator import DomainScanReport, ModuleOutcome
 
 SCAN_URL = "/api/v1/scan"
 TRANSLATE_URL = "/api/v1/translate"
+STRIPE_WEBHOOK_URL = "/api/v1/webhook/stripe"
 
 # Varias pruebas provocan errores a proposito y el manejador los registra con su
 # traza. Silenciar el logger deja legible la salida de la suite.
@@ -606,6 +608,87 @@ class TestHealth(_ApiTestCase):
         # vez que un tercero tiene problemas.
         self.client.get("/health")
         self.scan_mock.assert_not_awaited()
+
+
+class TestStripeWebhook(unittest.TestCase):
+    def test_sin_secreto_es_503(self):
+        with mock.patch.dict(os.environ, {"STRIPE_WEBHOOK_SECRET": ""}, clear=False):
+            with TestClient(main.app) as client:
+                respuesta = client.post(
+                    STRIPE_WEBHOOK_URL,
+                    content=b"{}",
+                    headers={"stripe-signature": "t=1,v1=abc"},
+                )
+        self.assertEqual(respuesta.status_code, 503)
+        self.assertEqual(respuesta.json()["error"], "service_unavailable")
+
+    def test_sin_firma_es_400(self):
+        with mock.patch.dict(os.environ, {"STRIPE_WEBHOOK_SECRET": "whsec_test"}):
+            with TestClient(main.app) as client:
+                respuesta = client.post(STRIPE_WEBHOOK_URL, content=b"{}")
+        self.assertEqual(respuesta.status_code, 400)
+        self.assertIn("stripe-signature", respuesta.json()["detail"])
+
+    def test_firma_invalida_es_400(self):
+        with mock.patch.dict(os.environ, {"STRIPE_WEBHOOK_SECRET": "whsec_test"}):
+            with mock.patch.object(
+                main.stripe.Webhook,
+                "construct_event",
+                side_effect=main.stripe.SignatureVerificationError("bad", "sig"),
+            ):
+                with TestClient(main.app) as client:
+                    respuesta = client.post(
+                        STRIPE_WEBHOOK_URL,
+                        content=b"{}",
+                        headers={"stripe-signature": "t=1,v1=abc"},
+                    )
+        self.assertEqual(respuesta.status_code, 400)
+        self.assertEqual(respuesta.json()["error"], "invalid_request")
+
+    def test_checkout_completed_devuelve_200_rapido(self):
+        evento = {
+            "type": "checkout.session.completed",
+            "data": {
+                "object": {
+                    "id": "cs_test",
+                    "customer_email": "pago@empresa.com",
+                    "client_reference_id": "uid-1",
+                    "mode": "payment",
+                    "payment_status": "paid",
+                }
+            },
+        }
+        with mock.patch.dict(os.environ, {"STRIPE_WEBHOOK_SECRET": "whsec_test"}):
+            with mock.patch.object(
+                main.stripe.Webhook, "construct_event", return_value=evento
+            ) as construct:
+                with mock.patch.object(main, "apply_stripe_event") as apply:
+                    with TestClient(main.app) as client:
+                        respuesta = client.post(
+                            STRIPE_WEBHOOK_URL,
+                            content=b'{"type":"checkout.session.completed"}',
+                            headers={"stripe-signature": "t=1,v1=abc"},
+                        )
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertEqual(respuesta.json(), {"received": True})
+        construct.assert_called_once()
+        apply.assert_called_once_with(evento)
+
+    def test_otros_eventos_tambien_responden_200(self):
+        evento = {"type": "ping", "data": {"object": {}}}
+        with mock.patch.dict(os.environ, {"STRIPE_WEBHOOK_SECRET": "whsec_test"}):
+            with mock.patch.object(
+                main.stripe.Webhook, "construct_event", return_value=evento
+            ):
+                with mock.patch.object(main, "apply_stripe_event") as apply:
+                    with TestClient(main.app) as client:
+                        respuesta = client.post(
+                            STRIPE_WEBHOOK_URL,
+                            content=b'{"type":"ping"}',
+                            headers={"stripe-signature": "t=1,v1=abc"},
+                        )
+        self.assertEqual(respuesta.status_code, 200)
+        apply.assert_called_once()
 
 
 class TestOpenApi(_ApiTestCase):

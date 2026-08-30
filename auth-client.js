@@ -19,15 +19,11 @@ import {
   serverTimestamp,
   setDoc,
 } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
-import {
-  getFunctions,
-  httpsCallable,
-} from "https://www.gstatic.com/firebasejs/11.6.0/firebase-functions.js";
 import { firebaseConfig, isFirebaseConfigured } from "./firebase-config.js";
+import { getStripe } from "./stripe-prices.js";
 
 const DASHBOARD = "dashboard.html";
 const CHECKOUT = "paquetes.html";
-const FUNCTIONS_REGION = "us-central1";
 
 const ERROR_MESSAGES = {
   "auth/invalid-credential": "Correo o contraseña incorrectos.",
@@ -117,6 +113,14 @@ export function watchAuth(callback) {
   }
 }
 
+export function getCurrentUser() {
+  try {
+    return getFirebaseAuth().currentUser;
+  } catch {
+    return null;
+  }
+}
+
 export async function signOutCurrentUser() {
   await signOut(getFirebaseAuth());
 }
@@ -127,27 +131,46 @@ export async function hasActiveSubscription(uid) {
   return snap.docs.some((doc) => doc.data()?.status === "active");
 }
 
-export async function startCheckoutSession(priceId) {
-  const auth = getFirebaseAuth();
-  if (!auth.currentUser) {
+export async function startCheckoutSession(catalogId) {
+  const user = getFirebaseAuth().currentUser;
+  if (!user) {
     const error = new Error("unauthenticated");
     error.code = "unauthenticated";
     throw error;
   }
 
-  const functions = getFunctions(getFirebaseApp(), FUNCTIONS_REGION);
-  const createCheckoutSession = httpsCallable(functions, "createCheckoutSession");
+  const token = await user.getIdToken();
   const origin = window.location.origin;
-  const { data } = await createCheckoutSession({
-    priceId,
-    successUrl: `${origin}/dashboard.html?checkout=success`,
-    cancelUrl: `${origin}/paquetes.html?checkout=cancel`,
+  const productId = String(catalogId || "").startsWith("prod_") ? catalogId : "";
+  const priceId = String(catalogId || "").startsWith("price_") ? catalogId : "";
+  const response = await fetch("/api/v1/checkout/session", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      productId,
+      priceId,
+      customerEmail: user.email || "",
+      successUrl: `${origin}/dashboard.html?checkout=success`,
+      cancelUrl: `${origin}/paquetes.html?checkout=cancel`,
+    }),
   });
-
-  if (!data?.url) {
-    throw new Error("Stripe no devolvió una URL de pago.");
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    const error = new Error(data?.detail || "No se pudo iniciar el pago.");
+    error.code = data?.error || String(response.status);
+    throw error;
   }
-  window.location.assign(data.url);
+  if (!data?.sessionId) {
+    throw new Error("Stripe no devolvió una sesión de pago.");
+  }
+
+  const stripe = await getStripe();
+  const { error } = await stripe.redirectToCheckout({ sessionId: data.sessionId });
+  if (error) throw error;
 }
 
 export async function signUpWithEmail({ name, company, email, password }) {

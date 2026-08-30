@@ -45,6 +45,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, AsyncIterator
 
+import stripe
 from fastapi import FastAPI, HTTPException, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -56,6 +57,11 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from ai_translator import TranslationSource, translate_findings_to_business_async
 from core_types import Finding, Severity, normalize_domain
 from orchestrator import DomainScanReport, scan_domain_async
+from stripe_billing import (
+    apply_stripe_event,
+    create_checkout_session,
+    verify_firebase_id_token,
+)
 
 logger = logging.getLogger("zonguarn.api")
 
@@ -280,6 +286,28 @@ class HealthResponse(BaseModel):
     max_concurrent_scans: int
 
 
+class CheckoutSessionRequest(BaseModel):
+    product_id: str = Field(default="", validation_alias=AliasChoices("product_id", "productId"))
+    price_id: str = Field(default="", validation_alias=AliasChoices("price_id", "priceId"))
+    customer_email: str = Field(
+        default="",
+        validation_alias=AliasChoices("customer_email", "customerEmail"),
+    )
+    success_url: str = Field(
+        min_length=1,
+        validation_alias=AliasChoices("success_url", "successUrl"),
+    )
+    cancel_url: str = Field(
+        min_length=1,
+        validation_alias=AliasChoices("cancel_url", "cancelUrl"),
+    )
+
+
+class CheckoutSessionResponse(BaseModel):
+    sessionId: str
+    url: str = ""
+
+
 # ---------------------------------------------------------------------------
 # Aplicacion
 # ---------------------------------------------------------------------------
@@ -330,7 +358,7 @@ app.add_middleware(
     allow_origins=CORS_ORIGINS,
     allow_credentials=False,
     allow_methods=["GET", "POST", "OPTIONS"],
-    allow_headers=["Content-Type", "Accept"],
+    allow_headers=["Content-Type", "Accept", "Authorization", "Stripe-Signature"],
     max_age=600,
 )
 
@@ -590,9 +618,11 @@ async def _http_exception_handler(
     """
     codigos = {
         status.HTTP_400_BAD_REQUEST: "invalid_request",
+        status.HTTP_401_UNAUTHORIZED: "unauthenticated",
         status.HTTP_404_NOT_FOUND: "not_found",
         status.HTTP_405_METHOD_NOT_ALLOWED: "method_not_allowed",
         status.HTTP_500_INTERNAL_SERVER_ERROR: "internal_error",
+        status.HTTP_503_SERVICE_UNAVAILABLE: "service_unavailable",
         status.HTTP_504_GATEWAY_TIMEOUT: "scan_timeout",
     }
     return _error(
@@ -838,6 +868,124 @@ async def translate(
                 combined.append(translation)
 
     return combined
+
+
+def _bearer_token(request: Request) -> str:
+    header = request.headers.get("authorization") or request.headers.get("Authorization") or ""
+    scheme, _, token = header.partition(" ")
+    if scheme.lower() != "bearer" or not token.strip():
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Inicie sesión para continuar al pago.",
+        )
+    return token.strip()
+
+
+@app.post(
+    f"{API_PREFIX}/checkout/session",
+    summary="Crea una sesión de Stripe Checkout",
+    response_model=CheckoutSessionResponse,
+    responses={
+        400: {"model": ErrorResponse, "description": "Producto o URLs inválidos."},
+        401: {"model": ErrorResponse, "description": "Sin sesión de Firebase."},
+        503: {"model": ErrorResponse, "description": "Stripe no está configurado."},
+    },
+)
+async def checkout_session(
+    request: Request, payload: CheckoutSessionRequest
+) -> dict[str, str]:
+    """Sustituye la Cloud Function: el pago se crea en este mismo proceso."""
+    try:
+        decoded = await asyncio.to_thread(verify_firebase_id_token, _bearer_token(request))
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.info("Token de Firebase rechazado: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Sesión inválida.",
+        ) from exc
+
+    uid = str(decoded.get("uid") or "")
+    if not uid:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Sesión inválida.",
+        )
+
+    email = (payload.customer_email or decoded.get("email") or "").strip()
+    try:
+        return await asyncio.to_thread(
+            create_checkout_session,
+            uid=uid,
+            customer_email=email,
+            product_id=payload.product_id.strip(),
+            price_id=payload.price_id.strip(),
+            success_url=payload.success_url.strip(),
+            cancel_url=payload.cancel_url.strip(),
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+    except RuntimeError as exc:
+        logger.error("Checkout no configurado: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Stripe no está configurado en el servidor.",
+        ) from exc
+
+
+@app.post(
+    f"{API_PREFIX}/webhook/stripe",
+    summary="Webhook de Stripe",
+    response_description="Confirmación de recepción para Stripe.",
+    responses={
+        200: {"description": "Evento aceptado."},
+        400: {"model": ErrorResponse, "description": "Firma o payload inválidos."},
+        503: {"model": ErrorResponse, "description": "Falta STRIPE_WEBHOOK_SECRET."},
+    },
+)
+async def stripe_webhook(request: Request) -> dict[str, bool]:
+    """Lee el cuerpo en crudo, valida la firma y actualiza Firestore.
+
+    Stripe reintenta si no recibe 200. La escritura en Firestore es breve; se
+    responde en cuanto termina para no dejar el webhook colgado.
+    """
+    secret = os.getenv("STRIPE_WEBHOOK_SECRET", "").strip()
+    if not secret:
+        logger.error("STRIPE_WEBHOOK_SECRET no está configurada")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Webhook de Stripe no configurado.",
+        )
+
+    payload = await request.body()
+    signature = request.headers.get("stripe-signature") or request.headers.get(
+        "Stripe-Signature"
+    )
+    if not signature:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Falta stripe-signature.",
+        )
+
+    try:
+        event = stripe.Webhook.construct_event(payload, signature, secret)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Payload de Stripe inválido.",
+        ) from exc
+    except stripe.SignatureVerificationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Firma de Stripe inválida.",
+        ) from exc
+
+    await asyncio.to_thread(apply_stripe_event, event)
+    return {"received": True}
 
 
 @app.get(
