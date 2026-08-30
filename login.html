@@ -154,9 +154,11 @@
 
   document.querySelectorAll('[data-anim]').forEach((el) => el.classList.add('is-in'));
 
+  const googleButton = document.getElementById('google-btn');
+
   bindAuthUi({
     form: document.getElementById('login-form'),
-    googleButton: document.getElementById('google-btn'),
+    googleButton,
     errorNode: document.getElementById('auth-error'),
     submitButton: document.getElementById('login-submit'),
     onSubmit: () => signInWithEmail({

@@ -105,7 +105,7 @@ export function goToDashboard() {
 }
 
 export function goToCheckout() {
-  window.location.assign(CHECKOUT);
+  window.location.href = CHECKOUT;
 }
 
 export function watchAuth(callback) {
@@ -164,9 +164,11 @@ export async function signUpWithEmail({ name, company, email, password }) {
       /* storage puede estar bloqueado */
     }
   }
-  await ensureUserProfile(credential.user, {
+  ensureUserProfile(credential.user, {
     displayName: trimmedName,
     company: company || null,
+  }).catch((error) => {
+    console.error("Detalle del error de Auth:", error);
   });
   return credential.user;
 }
@@ -174,7 +176,9 @@ export async function signUpWithEmail({ name, company, email, password }) {
 export async function signInWithEmail({ email, password }) {
   const auth = getFirebaseAuth();
   const credential = await signInWithEmailAndPassword(auth, email, password);
-  await ensureUserProfile(credential.user);
+  ensureUserProfile(credential.user).catch((error) => {
+    console.error("Detalle del error de Auth:", error);
+  });
   return credential.user;
 }
 
@@ -182,13 +186,16 @@ export async function signInWithGoogle() {
   const auth = getFirebaseAuth();
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: "select_account" });
+  console.log("Iniciando redirección a Google...");
   await signInWithRedirect(auth, provider);
 }
 
 export async function completeGoogleRedirect() {
   const result = await getRedirectResult(getFirebaseAuth());
   if (!result?.user) return null;
-  await ensureUserProfile(result.user);
+  ensureUserProfile(result.user).catch((error) => {
+    console.error("Detalle del error de Auth:", error);
+  });
   return result.user;
 }
 
@@ -212,23 +219,23 @@ export function bindAuthUi({ form, googleButton, errorNode, submitButton, onSubm
     errorNode.textContent = message;
   };
 
-  const resumeAuthenticated = async (user) => {
+  const resumeAuthenticated = (user) => {
     if (!user) return;
     setBusy(true);
-    try {
-      await ensureUserProfile(user);
-      goToCheckout();
-    } catch (error) {
-      showError(mapAuthError(error));
-      setBusy(false);
-    }
+    ensureUserProfile(user).catch((error) => {
+      console.error("Detalle del error de Auth:", error);
+    });
+    window.location.href = CHECKOUT;
   };
 
   const run = async (action) => {
     showError("");
     setBusy(true);
     try {
-      await action();
+      const user = await action();
+      if (user) {
+        window.location.href = CHECKOUT;
+      }
     } catch (error) {
       showError(mapAuthError(error));
       setBusy(false);
@@ -263,12 +270,14 @@ export function bindAuthUi({ form, googleButton, errorNode, submitButton, onSubm
   completeGoogleRedirect()
     .then((redirectUser) => {
       if (redirectUser) {
-        goToCheckout();
+        window.location.href = CHECKOUT;
         return;
       }
       setBusy(false);
       watchAuth((user) => {
-        resumeAuthenticated(user);
+        if (user) {
+          resumeAuthenticated(user);
+        }
       });
     })
     .catch((error) => {
@@ -279,7 +288,9 @@ export function bindAuthUi({ form, googleButton, errorNode, submitButton, onSubm
         errorNode.innerText = "Error: " + (error.code || error.message);
       }
       watchAuth((user) => {
-        resumeAuthenticated(user);
+        if (user) {
+          resumeAuthenticated(user);
+        }
       });
     });
 }
