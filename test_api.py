@@ -798,6 +798,17 @@ class TestUsersMe(unittest.TestCase):
                 respuesta = client.get(USERS_ME_URL, headers={"Authorization": "Bearer tok"})
         self.assertEqual(respuesta.status_code, 503)
 
+    def test_credenciales_admin_son_503(self):
+        with mock.patch.object(
+            main,
+            "verify_firebase_id_token",
+            side_effect=RuntimeError("DefaultCredentialsError: could not load"),
+        ):
+            with TestClient(main.app) as client:
+                respuesta = client.get(USERS_ME_URL, headers={"Authorization": "Bearer tok"})
+        self.assertEqual(respuesta.status_code, 503)
+        self.assertEqual(respuesta.json()["error"], "service_unavailable")
+
 
 class TestOpenApi(_ApiTestCase):
     def test_el_esquema_se_genera(self):

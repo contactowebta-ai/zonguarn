@@ -245,7 +245,7 @@
 <script type="module">
   import { doc, getDoc, setDoc, serverTimestamp } from 'https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js';
   import { getDb, getFirebaseAuth, signOutCurrentUser } from './auth-client.js';
-  import { planRank } from './permissions.js';
+  import { fetchUserAccess, planRank } from './permissions.js';
 
   const SCAN_ENDPOINT = '/api/v1/scan';
   const SCAN_COLLECTION = 'escaneos';
@@ -725,12 +725,35 @@
     console.error('[Zonguarn] Fallo al verificar suscripción', source, describeError(error), error);
   }
 
-  async function fetchProfileFromApi(user) {
-    const token = await user.getIdToken();
+  function normalizePlan(value) {
+    const plan = String(value || '').trim().toLowerCase();
+    return PLAN_LABEL[plan] ? plan : '';
+  }
+
+  function revealSignedInShell(user) {
+    emailNode.textContent = (user && (user.email || user.displayName)) || '';
+    if (!userPlan) badge.textContent = 'Plan: —';
+    showScanView(lastDomain ? 'results' : 'empty');
+    showTab('resumen');
+    app.classList.remove('hidden');
+  }
+
+  async function fetchProfileFromFirestore(user) {
+    const docSnap = await getDoc(doc(getDb(), 'users', user.uid));
+    if (docSnap.exists()) {
+      const data = docSnap.data() || {};
+      if (normalizePlan(data.plan)) return data;
+    }
+    const access = await fetchUserAccess(user);
+    if (access && normalizePlan(access.plan)) return access;
+    return docSnap.exists() ? (docSnap.data() || {}) : null;
+  }
+
+  async function fetchProfileFromApi(idToken) {
     const response = await fetch('/api/v1/users/me', {
       headers: {
         Accept: 'application/json',
-        Authorization: `Bearer ${token}`,
+        Authorization: 'Bearer ' + idToken,
       },
     });
     const payload = await response.json().catch(() => null);
@@ -739,38 +762,22 @@
       ok: response.ok,
       payload,
     });
-    if (!response.ok) {
-      const error = new Error(
-        (payload && (payload.detail || payload.error)) || `HTTP ${response.status}`,
-      );
-      error.status = response.status;
-      error.payload = payload;
-      error.code = (payload && payload.error) || `http_${response.status}`;
-      throw error;
-    }
-    return payload;
+    return { ok: response.ok, status: response.status, payload };
   }
 
-  async function fetchProfileFromFirestore(uid) {
-    const docSnap = await getDoc(doc(getDb(), 'users', uid));
-    if (!docSnap.exists()) return null;
-    return docSnap.data() || {};
-  }
-
-  function openDashboard(data, user) {
+  async function openDashboard(data, user) {
     currentUid = user.uid;
-    userPlan = data.plan;
+    userPlan = normalizePlan(data.plan);
     emailNode.textContent = user.email || data.email || user.displayName || '';
     applyPlanUi();
     showTab('resumen');
-    return fetchLatestScan(user.uid, data).then((stored) => {
-      if (stored) restoreScan(stored);
-      else {
-        renderDomains();
-        showScanView('empty');
-      }
-      app.classList.remove('hidden');
-    });
+    const stored = await fetchLatestScan(user.uid, data);
+    if (stored) restoreScan(stored);
+    else {
+      renderDomains();
+      showScanView('empty');
+    }
+    app.classList.remove('hidden');
   }
 
   getFirebaseAuth().onAuthStateChanged(async (user) => {
@@ -779,41 +786,51 @@
       return;
     }
 
-    let data = null;
-    try {
-      data = await fetchProfileFromFirestore(user.uid);
-    } catch (error) {
-      logSubscriptionError(error, 'firestore');
-    }
+    const auth = getFirebaseAuth();
+    const currentUser = auth.currentUser || user;
 
-    if (!data || !data.plan) {
+    try {
+      const idToken = await currentUser.getIdToken();
+      let data = null;
+
       try {
-        data = await fetchProfileFromApi(user);
+        data = await fetchProfileFromFirestore(currentUser);
       } catch (error) {
-        logSubscriptionError(error, 'api');
-        if (error.status === 404) {
-          window.location.href = 'paquetes.html';
-          return;
-        }
-        emailNode.textContent = user.email || user.displayName || '';
-        badge.textContent = 'Plan: —';
-        showScanView('empty');
-        showTab('resumen');
-        app.classList.remove('hidden');
+        logSubscriptionError(error, 'firestore');
+      }
+
+      if (normalizePlan(data && data.plan)) {
+        await openDashboard(data, currentUser);
         return;
       }
-    }
 
-    if (!data || !data.plan) {
-      window.location.href = 'paquetes.html';
-      return;
-    }
+      let api = await fetchProfileFromApi(idToken);
+      if (api.status === 401) {
+        const freshToken = await currentUser.getIdToken(true);
+        api = await fetchProfileFromApi(freshToken);
+      }
 
-    try {
-      await openDashboard(data, user);
+      if (api.ok && normalizePlan(api.payload && api.payload.plan)) {
+        await openDashboard(api.payload, currentUser);
+        return;
+      }
+
+      if (api.status === 404) {
+        window.location.href = 'paquetes.html';
+        return;
+      }
+
+      const apiError = new Error(
+        (api.payload && (api.payload.detail || api.payload.error)) || `HTTP ${api.status}`,
+      );
+      apiError.status = api.status;
+      apiError.payload = api.payload;
+      apiError.code = (api.payload && api.payload.error) || `http_${api.status}`;
+      logSubscriptionError(apiError, 'api');
+      revealSignedInShell(currentUser);
     } catch (error) {
-      logSubscriptionError(error, 'render');
-      app.classList.remove('hidden');
+      logSubscriptionError(error, 'session');
+      revealSignedInShell(currentUser);
     }
   });
 </script>

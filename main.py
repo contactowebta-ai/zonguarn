@@ -404,6 +404,72 @@ app.add_middleware(
     max_age=600,
 )
 
+USERS_ME_PATH = f"{API_PREFIX}/users/me"
+
+
+def _admin_credential_failure(exc: Exception) -> bool:
+    text = str(exc).lower()
+    return any(
+        token in text
+        for token in (
+            "credential",
+            "service account",
+            "default credentials",
+            "initialize",
+            "the default firebase app does not exist",
+        )
+    )
+
+
+@app.middleware("http")
+async def require_firebase_bearer(request: Request, call_next):
+    """Exige un ID token de Firebase en /api/v1/users/me."""
+    if request.method == "OPTIONS" or request.url.path.rstrip("/") != USERS_ME_PATH:
+        return await call_next(request)
+
+    header = request.headers.get("authorization") or request.headers.get("Authorization") or ""
+    scheme, _, token = header.partition(" ")
+    if scheme.lower() != "bearer" or not token.strip():
+        return JSONResponse(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            content={
+                "error": "unauthenticated",
+                "detail": "Inicie sesión para ver su plan.",
+            },
+        )
+
+    try:
+        decoded = await asyncio.to_thread(verify_firebase_id_token, token.strip())
+    except Exception as exc:
+        logger.error(
+            "middleware auth: token rechazado en %s: %s",
+            request.url.path,
+            exc,
+            exc_info=True,
+        )
+        if _admin_credential_failure(exc):
+            return JSONResponse(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                content={
+                    "error": "service_unavailable",
+                    "detail": "No se pudo verificar la sesión en el servidor.",
+                },
+            )
+        return JSONResponse(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            content={"error": "unauthenticated", "detail": "Sesión inválida."},
+        )
+
+    uid = str((decoded or {}).get("uid") or "")
+    if not uid:
+        return JSONResponse(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            content={"error": "unauthenticated", "detail": "Sesión inválida."},
+        )
+
+    request.state.firebase_user = decoded
+    return await call_next(request)
+
 PROJECT_ROOT = Path(__file__).resolve().parent
 INDEX_PATH = PROJECT_ROOT / "index.html"
 PRECIOS_PATH = PROJECT_ROOT / "precios.html"
@@ -985,20 +1051,22 @@ def _bearer_token(request: Request, detail: str = "Inicie sesión.") -> str:
     },
 )
 async def users_me(request: Request) -> dict[str, Any]:
-    """Valida el token de Firebase y lee el plan en Firestore (Admin SDK)."""
-    try:
-        decoded = await asyncio.to_thread(
-            verify_firebase_id_token,
-            _bearer_token(request, "Inicie sesión para ver su plan."),
-        )
-    except HTTPException:
-        raise
-    except Exception as exc:
-        logger.error("users/me: token de Firebase rechazado: %s", exc, exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Sesión inválida.",
-        ) from exc
+    """Lee el plan en Firestore. El Bearer token ya lo validó el middleware."""
+    decoded = getattr(request.state, "firebase_user", None)
+    if not isinstance(decoded, dict):
+        try:
+            decoded = await asyncio.to_thread(
+                verify_firebase_id_token,
+                _bearer_token(request, "Inicie sesión para ver su plan."),
+            )
+        except HTTPException:
+            raise
+        except Exception as exc:
+            logger.error("users/me: token de Firebase rechazado: %s", exc, exc_info=True)
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Sesión inválida.",
+            ) from exc
 
     uid = str(decoded.get("uid") or "")
     if not uid:
