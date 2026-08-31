@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Zonguarn — Panel</title>
-<meta name="description" content="Panel de Zonguarn para monitorear la superficie expuesta de su empresa.">
+<meta name="description" content="Panel de control de Zonguarn para monitorear la superficie expuesta.">
 <meta name="theme-color" content="#ffffff">
 
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800;900&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
 
 <script src="https://cdn.tailwindcss.com"></script>
 <script>
@@ -17,7 +17,7 @@
     theme: {
       extend: {
         fontFamily: {
-          sans: ['Geist', 'Inter', 'ui-sans-serif', 'system-ui', '-apple-system', 'sans-serif'],
+          sans: ['Inter', 'ui-sans-serif', 'system-ui', '-apple-system', 'sans-serif'],
           mono: ['"Geist Mono"', 'ui-monospace', 'SFMono-Regular', 'monospace'],
         },
         colors: {
@@ -29,118 +29,387 @@
           line:   '#e8e8ea',
           signal: '#ff2d2d',
         },
-        maxWidth: { shell: '76rem' },
       },
     },
   };
 </script>
+<style>
+  html { -webkit-text-size-adjust: 100%; }
+  body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+  .nav-item[aria-current="page"] { background: #09090b; color: #fff; }
+  .panel[hidden] { display: none !important; }
+</style>
 </head>
 
-<body class="min-h-screen bg-paper font-sans text-ink antialiased">
+<body class="min-h-dvh bg-paper font-sans text-ink antialiased">
 
-<header class="border-b border-line">
-  <div class="mx-auto flex h-[72px] max-w-shell items-center justify-between px-6 lg:px-10">
-    <a href="index.html" class="flex items-center gap-2.5 outline-none focus-visible:ring-4 focus-visible:ring-ink/10">
-      <img src="logo-zonguarn.svg" alt="" width="32" height="32" class="h-8 w-8">
-      <span class="text-[16px] font-bold tracking-[-0.025em]">Zonguarn</span>
-    </a>
-    <div class="flex items-center gap-3">
-      <span id="plan-badge" class="hidden rounded-full bg-canvas px-3 py-1 font-mono text-[10px] uppercase tracking-[0.14em] text-muted"></span>
+<div id="app" hidden class="min-h-dvh lg:grid lg:grid-cols-[240px_1fr]">
+
+  <aside class="border-b border-line lg:border-b-0 lg:border-r lg:border-line">
+    <div class="flex h-[64px] items-center justify-between px-5 lg:h-[72px]">
+      <a href="index.html" class="flex items-center gap-2.5 outline-none focus-visible:ring-4 focus-visible:ring-ink/10">
+        <img src="logo-zonguarn.svg" alt="" width="28" height="28" class="h-7 w-7">
+        <span class="text-[15px] font-bold tracking-[-0.03em]">Zonguarn</span>
+      </a>
+      <button type="button" id="sign-out-mobile"
+        class="text-[13px] font-medium text-muted lg:hidden">Salir</button>
+    </div>
+
+    <nav class="flex gap-1 overflow-x-auto px-3 pb-3 lg:block lg:space-y-1 lg:px-3 lg:pb-6" aria-label="Panel">
+      <button type="button" class="nav-item whitespace-nowrap rounded-xl px-3 py-2.5 text-left text-[13px] font-medium text-muted outline-none transition hover:bg-canvas hover:text-ink" data-tab="resumen" aria-current="page">Resumen</button>
+      <button type="button" class="nav-item whitespace-nowrap rounded-xl px-3 py-2.5 text-left text-[13px] font-medium text-muted outline-none transition hover:bg-canvas hover:text-ink" data-tab="dominios">Mis Dominios</button>
+      <button type="button" class="nav-item whitespace-nowrap rounded-xl px-3 py-2.5 text-left text-[13px] font-medium text-muted outline-none transition hover:bg-canvas hover:text-ink" data-tab="reportes">Reportes IA</button>
+      <button type="button" class="nav-item whitespace-nowrap rounded-xl px-3 py-2.5 text-left text-[13px] font-medium text-muted outline-none transition hover:bg-canvas hover:text-ink" data-tab="api">API / Integraciones</button>
+    </nav>
+
+    <div class="hidden border-t border-line px-5 py-6 lg:block">
       <button type="button" id="sign-out"
-        class="rounded-xl px-3 py-2 text-[14px] font-medium text-muted outline-none transition hover:text-ink focus-visible:ring-4 focus-visible:ring-ink/10">
+        class="w-full rounded-xl border border-line px-3 py-2.5 text-[13px] font-medium text-muted outline-none transition hover:border-ink hover:text-ink">
         Cerrar sesión
       </button>
     </div>
-  </div>
-</header>
+  </aside>
 
-<main id="dashboard-content" hidden class="mx-auto max-w-shell px-6 py-16 lg:px-10">
-  <p class="font-mono text-[10px] uppercase tracking-[0.18em] text-faint">Panel</p>
-  <h1 id="greeting" class="mt-4 text-[2rem] font-extrabold tracking-[-0.04em]">Cargando…</h1>
-  <p id="session-email" class="mt-3 text-[15px] text-muted"></p>
-
-  <div class="mt-12 grid gap-5 md:grid-cols-2">
-
-    <!-- Visible para cualquier plan (starter y superiores) -->
-    <section class="rounded-3xl bg-canvas p-8">
-      <p class="font-mono text-[10px] uppercase tracking-[0.16em] text-faint">Starter</p>
-      <h2 class="mt-3 text-[20px] font-bold tracking-[-0.03em]">Escaneo puntual</h2>
-      <p class="mt-2 text-[14px] leading-relaxed text-muted">
-        Diagnóstico de un dominio con los cuatro módulos técnicos.
-      </p>
-      <a href="index.html#escaneo"
-        class="mt-6 inline-flex h-11 items-center rounded-xl bg-ink px-4 text-[14px] font-semibold text-paper">
-        Nuevo escaneo
-      </a>
+  <main class="min-w-0">
+    <section class="border-b border-line px-5 py-8 sm:px-8 lg:px-10">
+      <p class="font-mono text-[10px] uppercase tracking-[0.18em] text-faint">Panel de control</p>
+      <div class="mt-3 flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 class="text-[1.75rem] font-extrabold tracking-[-0.04em] sm:text-[2rem]">Bienvenido</h1>
+          <p id="session-email" class="mt-2 text-[15px] text-muted"></p>
+        </div>
+        <span id="plan-badge" class="rounded-full border border-line px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.14em] text-ink">Plan: —</span>
+      </div>
     </section>
 
-    <!-- Se oculta si el plan es inferior a business -->
-    <section data-plan-requerido="business" class="rounded-3xl bg-canvas p-8">
-      <p class="font-mono text-[10px] uppercase tracking-[0.16em] text-faint">Business</p>
-      <h2 class="mt-3 text-[20px] font-bold tracking-[-0.03em]">Reporte ejecutivo PDF</h2>
-      <p class="mt-2 text-[14px] leading-relaxed text-muted">
-        Traducción a lenguaje de negocio y descarga del PDF.
-      </p>
-      <button type="button"
-        class="mt-6 inline-flex h-11 items-center rounded-xl bg-signal px-4 text-[14px] font-semibold text-white">
-        Generar PDF
-      </button>
-    </section>
+    <div class="px-5 py-8 sm:px-8 lg:px-10">
 
-    <!-- Se oculta si el plan es inferior a agencia -->
-    <section data-plan-requerido="agencia" class="rounded-3xl bg-canvas p-8 md:col-span-2">
-      <p class="font-mono text-[10px] uppercase tracking-[0.16em] text-faint">Agencia</p>
-      <h2 class="mt-3 text-[20px] font-bold tracking-[-0.03em]">Panel multi-tenant</h2>
-      <p class="mt-2 text-[14px] leading-relaxed text-muted">
-        Gestione varios clientes y dominios desde un solo lugar.
-      </p>
-    </section>
-  </div>
+      <!-- ── Resumen ── -->
+      <section id="panel-resumen" class="panel space-y-6" data-panel="resumen">
+        <div class="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <h2 class="text-[20px] font-bold tracking-[-0.03em]">Matriz de hallazgos</h2>
+            <p class="mt-1 text-[14px] text-muted">Resultado crudo del último escaneo. Sin interpretación de IA.</p>
+          </div>
+          <button type="button" id="rescan-btn" hidden
+            class="rounded-xl bg-ink px-4 py-2.5 text-[13px] font-semibold text-paper outline-none transition hover:bg-ink/90">
+            Re-escaneo manual (1 disponible)
+          </button>
+        </div>
 
-  <!-- El botón permanece visible pero inactivo si no alcanza el plan -->
-  <div class="mt-8">
-    <button type="button" data-plan-requerido="business" data-plan-accion="disable"
-      class="rounded-2xl bg-signal px-5 py-3 text-[14px] font-semibold text-white">
-      Descargar reporte avanzado
-    </button>
-    <p class="mt-3 text-[13px] text-muted">
-      Si su plan es Starter, este botón se muestra deshabilitado. Las secciones
-      Business y Agencia se ocultan por completo.
-    </p>
+        <div class="grid gap-3 sm:grid-cols-4">
+          <article class="rounded-2xl border border-line p-5">
+            <p class="font-mono text-[10px] uppercase tracking-[0.14em] text-faint">Score</p>
+            <p class="mt-2 text-[32px] font-extrabold tracking-[-0.05em]">61</p>
+          </article>
+          <article class="rounded-2xl border border-line p-5">
+            <p class="font-mono text-[10px] uppercase tracking-[0.14em] text-faint">Críticos</p>
+            <p class="mt-2 text-[32px] font-extrabold tracking-[-0.05em] text-signal">1</p>
+          </article>
+          <article class="rounded-2xl border border-line p-5">
+            <p class="font-mono text-[10px] uppercase tracking-[0.14em] text-faint">Altos</p>
+            <p class="mt-2 text-[32px] font-extrabold tracking-[-0.05em]">2</p>
+          </article>
+          <article class="rounded-2xl border border-line p-5">
+            <p class="font-mono text-[10px] uppercase tracking-[0.14em] text-faint">Dominio</p>
+            <p class="mt-3 text-[14px] font-semibold tracking-[-0.02em]">pyme-ejemplo.com</p>
+          </article>
+        </div>
+
+        <div class="overflow-hidden rounded-2xl border border-line">
+          <table class="w-full text-left text-[13px]">
+            <thead class="border-b border-line bg-canvas font-mono text-[10px] uppercase tracking-[0.14em] text-faint">
+              <tr>
+                <th class="px-4 py-3 font-medium">Severidad</th>
+                <th class="px-4 py-3 font-medium">Código</th>
+                <th class="px-4 py-3 font-medium">Hallazgo</th>
+                <th class="hidden px-4 py-3 font-medium sm:table-cell">Módulo</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-line">
+              <tr>
+                <td class="px-4 py-3"><span class="rounded-full bg-signal/10 px-2 py-1 font-mono text-[10px] uppercase tracking-[0.12em] text-signal">Crítico</span></td>
+                <td class="px-4 py-3 font-mono text-[12px]">SSL_CERT_EXPIRING</td>
+                <td class="px-4 py-3">El certificado TLS caduca en menos de 14 días</td>
+                <td class="hidden px-4 py-3 text-muted sm:table-cell">ssl_tls</td>
+              </tr>
+              <tr>
+                <td class="px-4 py-3"><span class="rounded-full bg-ink/10 px-2 py-1 font-mono text-[10px] uppercase tracking-[0.12em]">Alto</span></td>
+                <td class="px-4 py-3 font-mono text-[12px]">HDR_HSTS_MISSING</td>
+                <td class="px-4 py-3">Falta Strict-Transport-Security</td>
+                <td class="hidden px-4 py-3 text-muted sm:table-cell">headers</td>
+              </tr>
+              <tr>
+                <td class="px-4 py-3"><span class="rounded-full bg-ink/10 px-2 py-1 font-mono text-[10px] uppercase tracking-[0.12em]">Alto</span></td>
+                <td class="px-4 py-3 font-mono text-[12px]">PORT_EXPOSED_3389</td>
+                <td class="px-4 py-3">RDP expuesto en el perímetro</td>
+                <td class="hidden px-4 py-3 text-muted sm:table-cell">ports</td>
+              </tr>
+              <tr>
+                <td class="px-4 py-3"><span class="rounded-full border border-line px-2 py-1 font-mono text-[10px] uppercase tracking-[0.12em] text-muted">Medio</span></td>
+                <td class="px-4 py-3 font-mono text-[12px]">HDR_CSP_MISSING</td>
+                <td class="px-4 py-3">Sin Content-Security-Policy</td>
+                <td class="hidden px-4 py-3 text-muted sm:table-cell">headers</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ── Dominios ── -->
+      <section id="panel-dominios" class="panel space-y-6" data-panel="dominios" hidden>
+        <div class="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <h2 class="text-[20px] font-bold tracking-[-0.03em]">Mis dominios</h2>
+            <p id="domains-caption" class="mt-1 text-[14px] text-muted">Un dominio en monitoreo.</p>
+          </div>
+          <button type="button" id="add-domain-btn"
+            class="rounded-xl border border-ink px-4 py-2.5 text-[13px] font-semibold outline-none transition hover:bg-ink hover:text-paper">
+            Añadir dominio
+          </button>
+        </div>
+
+        <ul id="domain-list" class="divide-y divide-line rounded-2xl border border-line">
+          <li class="flex items-center justify-between gap-4 px-5 py-4">
+            <div>
+              <p class="text-[14px] font-semibold tracking-[-0.02em]">pyme-ejemplo.com</p>
+              <p class="mt-1 font-mono text-[10px] uppercase tracking-[0.14em] text-faint">Último escaneo · hace 2 h</p>
+            </div>
+            <span class="font-mono text-[12px] text-muted">61</span>
+          </li>
+        </ul>
+
+        <div id="domains-locked" hidden class="rounded-2xl border border-line px-6 py-10 text-center">
+          <p class="text-[15px] font-semibold">Límite de 1 dominio en este plan</p>
+          <p class="mx-auto mt-2 max-w-md text-[14px] leading-relaxed text-muted">
+            Business cubre un activo. Para gestionar hasta 25 dominios de clientes, suba a Agencia.
+          </p>
+          <a href="paquetes.html" class="mt-6 inline-flex h-11 items-center rounded-xl bg-signal px-5 text-[14px] font-semibold text-white">
+            Haz upgrade a Agencia
+          </a>
+        </div>
+      </section>
+
+      <!-- ── Reportes IA ── -->
+      <section id="panel-reportes" class="panel" data-panel="reportes" hidden>
+        <div id="reportes-unlocked" hidden class="space-y-6">
+          <div>
+            <h2 class="text-[20px] font-bold tracking-[-0.03em]">Reportes IA</h2>
+            <p class="mt-1 text-[14px] text-muted">Traducción a lenguaje de negocio y PDF ejecutivo.</p>
+          </div>
+          <article class="rounded-2xl border border-line p-6 sm:p-8">
+            <p class="font-mono text-[10px] uppercase tracking-[0.16em] text-faint">pyme-ejemplo.com</p>
+            <h3 class="mt-3 text-[18px] font-bold tracking-[-0.03em]">Reporte ejecutivo</h3>
+            <p class="mt-2 max-w-lg text-[14px] leading-relaxed text-muted">
+              Incluye impacto de negocio, pasos de remediación y el Security Score. No altera los hallazgos del motor.
+            </p>
+            <button type="button" id="download-pdf"
+              class="mt-6 rounded-xl bg-signal px-5 py-3 text-[14px] font-semibold text-white outline-none transition hover:bg-signal/90">
+              Descargar PDF
+            </button>
+          </article>
+        </div>
+        <div id="reportes-locked" hidden></div>
+      </section>
+
+      <!-- ── API ── -->
+      <section id="panel-api" class="panel" data-panel="api" hidden>
+        <div id="api-unlocked" hidden class="space-y-6">
+          <div>
+            <h2 class="text-[20px] font-bold tracking-[-0.03em]">API / Integraciones</h2>
+            <p class="mt-1 text-[14px] text-muted">Credenciales para el canal MSP. No las comparta fuera del equipo.</p>
+          </div>
+          <article class="rounded-2xl border border-line p-6 sm:p-8">
+            <p class="font-mono text-[10px] uppercase tracking-[0.16em] text-faint">Clave pública</p>
+            <p class="mt-3 break-all font-mono text-[13px]">zg_live_pk_agencia_25slots</p>
+            <p class="mt-6 font-mono text-[10px] uppercase tracking-[0.16em] text-faint">Clave secreta</p>
+            <p class="mt-3 break-all font-mono text-[13px]">zg_live_sk_••••••••••••4f2a</p>
+            <p class="mt-6 font-mono text-[10px] uppercase tracking-[0.16em] text-faint">Endpoint</p>
+            <p class="mt-3 break-all font-mono text-[13px]">https://zonguarn.onrender.com/api/v1/scan</p>
+          </article>
+        </div>
+        <div id="api-locked" hidden></div>
+      </section>
+
+    </div>
+  </main>
+</div>
+
+<template id="empty-lock">
+  <div class="rounded-2xl border border-line px-6 py-14 text-center">
+    <svg viewBox="0 0 24 24" class="mx-auto h-8 w-8 text-ink" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+      <rect x="5" y="11" width="14" height="10" rx="2"/>
+      <path d="M8 11V8a4 4 0 0 1 8 0v3"/>
+    </svg>
+    <p class="mt-5 text-[16px] font-semibold tracking-[-0.02em]" data-lock-title>Función bloqueada</p>
+    <p class="mx-auto mt-2 max-w-md text-[14px] leading-relaxed text-muted" data-lock-body></p>
+    <a href="paquetes.html" class="mt-6 inline-flex h-11 items-center rounded-xl bg-signal px-5 text-[14px] font-semibold text-white" data-lock-cta>
+      Haz upgrade a Business para desbloquear
+    </a>
   </div>
-</main>
+</template>
 
 <script type="module">
-  import { ensureUserProfile, signOutCurrentUser, watchAuth } from './auth-client.js';
-  import { initPlanAccess } from './permissions.js';
+  import { ensureUserProfile, getFirebaseAuth, signOutCurrentUser } from './auth-client.js';
+  import { DEFAULT_PLAN, fetchUserPlan, planRank } from './permissions.js';
 
-  const greeting = document.getElementById('greeting');
+  let userPlan = 'starter';
+
+  const PLAN_LABEL = {
+    starter: 'Starter',
+    business: 'Business',
+    agencia: 'Agencia',
+  };
+
+  const app = document.getElementById('app');
   const emailNode = document.getElementById('session-email');
-  const content = document.getElementById('dashboard-content');
   const badge = document.getElementById('plan-badge');
+  const navItems = document.querySelectorAll('[data-tab]');
+  const panels = document.querySelectorAll('[data-panel]');
+  const rescanBtn = document.getElementById('rescan-btn');
+  const addDomainBtn = document.getElementById('add-domain-btn');
+  const domainsCaption = document.getElementById('domains-caption');
+  const domainsLocked = document.getElementById('domains-locked');
+  const lockTpl = document.getElementById('empty-lock');
 
-  watchAuth(async (user) => {
+  function meets(required) {
+    return planRank(userPlan) >= planRank(required);
+  }
+
+  function fillLock(host, { title, body, cta }) {
+    host.replaceChildren();
+    const node = lockTpl.content.cloneNode(true);
+    node.querySelector('[data-lock-title]').textContent = title;
+    node.querySelector('[data-lock-body]').textContent = body;
+    node.querySelector('[data-lock-cta]').textContent = cta;
+    host.appendChild(node);
+    host.hidden = false;
+  }
+
+  function applyPlanUi() {
+    badge.textContent = `Plan: ${PLAN_LABEL[userPlan] || userPlan}`;
+
+    const isAgencia = userPlan === 'agencia';
+    const isBusinessPlus = meets('business');
+
+    rescanBtn.hidden = !isBusinessPlus;
+    rescanBtn.textContent = isAgencia
+      ? 'Re-escaneo manual'
+      : 'Re-escaneo manual (1 disponible)';
+
+    domainsCaption.textContent = isAgencia
+      ? 'Hasta 25 dominios en el canal MSP.'
+      : '1 dominio en este plan.';
+
+    const reportesOn = document.getElementById('reportes-unlocked');
+    const reportesOff = document.getElementById('reportes-locked');
+    const apiOn = document.getElementById('api-unlocked');
+    const apiOff = document.getElementById('api-locked');
+
+    if (isBusinessPlus) {
+      reportesOn.hidden = false;
+      reportesOff.hidden = true;
+    } else {
+      reportesOn.hidden = true;
+      fillLock(reportesOff, {
+        title: 'Reportes IA bloqueados',
+        body: 'Starter entrega la matriz cruda. El PDF ejecutivo y la traducción a negocio están en Business.',
+        cta: 'Haz upgrade a Business para desbloquear',
+      });
+    }
+
+    if (isAgencia) {
+      apiOn.hidden = false;
+      apiOff.hidden = true;
+      addDomainBtn.disabled = false;
+      addDomainBtn.classList.remove('opacity-50', 'pointer-events-none');
+      domainsLocked.hidden = true;
+    } else {
+      apiOn.hidden = true;
+      fillLock(apiOff, {
+        title: 'API bloqueada',
+        body: isBusinessPlus
+          ? 'La API y el multi-tenant son del plan Agencia. Desde aquí no se emiten credenciales.'
+          : 'La API y las integraciones MSP están en Agencia. Primero desbloquee Business para reportes.',
+        cta: isBusinessPlus
+          ? 'Haz upgrade a Agencia'
+          : 'Haz upgrade a Business para desbloquear',
+      });
+    }
+  }
+
+  function showTab(tab) {
+    navItems.forEach((item) => {
+      const current = item.getAttribute('data-tab') === tab;
+      if (current) item.setAttribute('aria-current', 'page');
+      else item.removeAttribute('aria-current');
+    });
+    panels.forEach((panel) => {
+      panel.hidden = panel.getAttribute('data-panel') !== tab;
+    });
+  }
+
+  navItems.forEach((item) => {
+    item.addEventListener('click', () => showTab(item.getAttribute('data-tab')));
+  });
+
+  addDomainBtn.addEventListener('click', () => {
+    if (userPlan === 'agencia') {
+      domainsCaption.textContent = 'Añada el dominio del cliente. Capacidad: 25.';
+      return;
+    }
+    domainsLocked.hidden = false;
+    domainsLocked.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  });
+
+  let rescansLeft = 1;
+  rescanBtn.addEventListener('click', () => {
+    if (userPlan === 'agencia') {
+      rescanBtn.textContent = 'Re-escaneo lanzado';
+      return;
+    }
+    if (rescansLeft <= 0) return;
+    rescansLeft -= 1;
+    rescanBtn.textContent = rescansLeft
+      ? `Re-escaneo manual (${rescansLeft} disponible)`
+      : 'Re-escaneo manual (0 disponible)';
+    if (!rescansLeft) {
+      rescanBtn.disabled = true;
+      rescanBtn.classList.add('opacity-50');
+    }
+  });
+
+  document.getElementById('download-pdf').addEventListener('click', (event) => {
+    const button = event.currentTarget;
+    button.textContent = 'Generando PDF…';
+    window.setTimeout(() => {
+      button.textContent = 'Descargar PDF';
+    }, 900);
+  });
+
+  async function signOutAndLeave() {
+    try {
+      await signOutCurrentUser();
+    } finally {
+      window.location.replace('login.html');
+    }
+  }
+
+  document.getElementById('sign-out').addEventListener('click', signOutAndLeave);
+  document.getElementById('sign-out-mobile').addEventListener('click', signOutAndLeave);
+
+  getFirebaseAuth().onAuthStateChanged(async (user) => {
     if (!user) {
       window.location.replace('login.html');
       return;
     }
 
     await ensureUserProfile(user);
-    const plan = await initPlanAccess(user);
-
-    content.hidden = false;
-    greeting.textContent = user.displayName ? `Hola, ${user.displayName}` : 'Bienvenido de vuelta';
-    emailNode.textContent = user.email || '';
-    badge.textContent = `Plan ${plan}`;
-    badge.classList.remove('hidden');
-  });
-
-  document.getElementById('sign-out').addEventListener('click', async () => {
-    try {
-      await signOutCurrentUser();
-    } finally {
-      window.location.replace('login.html');
-    }
+    userPlan = (await fetchUserPlan(user.uid)) || DEFAULT_PLAN;
+    emailNode.textContent = user.email || user.displayName || '';
+    applyPlanUi();
+    showTab('resumen');
+    app.hidden = false;
   });
 </script>
 </body>
