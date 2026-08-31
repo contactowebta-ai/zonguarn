@@ -38,6 +38,11 @@
   body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
   .nav-item[aria-current="page"] { background: #09090b; color: #fff; }
   .panel[hidden] { display: none !important; }
+  #domain[aria-invalid='true'] {
+    outline: 2px solid #ff2d2d;
+    outline-offset: 0;
+    background-color: #fff;
+  }
 </style>
 </head>
 
@@ -72,113 +77,110 @@
 
   <main class="min-w-0">
     <section class="border-b border-line px-5 py-8 sm:px-8 lg:px-10">
-      <p class="font-mono text-[10px] uppercase tracking-[0.18em] text-faint">Panel de control</p>
-      <div class="mt-3 flex flex-wrap items-start justify-between gap-4">
+      <div class="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 class="text-[1.75rem] font-extrabold tracking-[-0.04em] sm:text-[2rem]">Bienvenido</h1>
+          <p class="font-mono text-[10px] uppercase tracking-[0.18em] text-faint">Panel de control</p>
+          <h1 class="mt-3 text-[1.75rem] font-extrabold tracking-[-0.04em] sm:text-[2rem]">Bienvenido</h1>
           <p id="session-email" class="mt-2 text-[15px] text-muted"></p>
         </div>
         <span id="plan-badge" class="rounded-full border border-line px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.14em] text-ink">Plan: —</span>
       </div>
+
+      <form id="scan-form" novalidate class="mt-8 w-full max-w-2xl">
+        <div class="flex flex-col gap-3 sm:flex-row">
+          <div class="relative flex-1">
+            <label for="domain" class="sr-only">Dominio de su empresa</label>
+            <span class="pointer-events-none absolute left-6 top-1/2 -translate-y-1/2 font-mono text-[13px] text-faint" aria-hidden="true">https://</span>
+            <input
+              id="domain" name="domain" type="text" inputmode="url" autocomplete="url"
+              spellcheck="false" placeholder="suempresa.com" aria-describedby="domain-error"
+              class="h-[62px] w-full rounded-2xl bg-canvas pl-[5.9rem] pr-5 text-[16px] font-medium tracking-[-0.01em] outline-none ring-1 ring-inset ring-transparent transition placeholder:font-normal placeholder:text-faint focus:bg-paper focus:ring-2 focus:ring-ink">
+          </div>
+          <button id="scan-btn" type="submit"
+            class="group inline-flex h-[62px] shrink-0 items-center justify-center gap-2.5 rounded-2xl bg-signal px-9 text-[15px] font-semibold tracking-[-0.01em] text-white shadow-[0_8px_24px_-10px_rgba(255,45,45,0.65)] outline-none transition hover:bg-signal/90 focus-visible:ring-4 focus-visible:ring-signal/25 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60">
+            Escanear
+          </button>
+        </div>
+        <p id="domain-error" role="alert" class="mt-3 hidden text-left font-mono text-[12px] text-signal"></p>
+      </form>
     </section>
 
     <div class="px-5 py-8 sm:px-8 lg:px-10">
 
-      <!-- ── Resumen ── -->
       <section id="panel-resumen" class="panel space-y-6" data-panel="resumen">
         <div class="flex flex-wrap items-end justify-between gap-4">
           <div>
             <h2 class="text-[20px] font-bold tracking-[-0.03em]">Matriz de hallazgos</h2>
-            <p class="mt-1 text-[14px] text-muted">Resultado crudo del último escaneo. Sin interpretación de IA.</p>
+            <p class="mt-1 text-[14px] text-muted">Resultado crudo del motor. Sin interpretación de IA.</p>
           </div>
           <button type="button" id="rescan-btn" hidden
-            class="rounded-xl bg-ink px-4 py-2.5 text-[13px] font-semibold text-paper outline-none transition hover:bg-ink/90">
+            class="rounded-xl bg-ink px-4 py-2.5 text-[13px] font-semibold text-paper outline-none transition hover:bg-ink/90 disabled:opacity-50">
             Re-escaneo manual (1 disponible)
           </button>
         </div>
 
-        <div class="grid gap-3 sm:grid-cols-4">
-          <article class="rounded-2xl border border-line p-5">
-            <p class="font-mono text-[10px] uppercase tracking-[0.14em] text-faint">Score</p>
-            <p class="mt-2 text-[32px] font-extrabold tracking-[-0.05em]">61</p>
-          </article>
-          <article class="rounded-2xl border border-line p-5">
-            <p class="font-mono text-[10px] uppercase tracking-[0.14em] text-faint">Críticos</p>
-            <p class="mt-2 text-[32px] font-extrabold tracking-[-0.05em] text-signal">1</p>
-          </article>
-          <article class="rounded-2xl border border-line p-5">
-            <p class="font-mono text-[10px] uppercase tracking-[0.14em] text-faint">Altos</p>
-            <p class="mt-2 text-[32px] font-extrabold tracking-[-0.05em]">2</p>
-          </article>
-          <article class="rounded-2xl border border-line p-5">
-            <p class="font-mono text-[10px] uppercase tracking-[0.14em] text-faint">Dominio</p>
-            <p class="mt-3 text-[14px] font-semibold tracking-[-0.02em]">pyme-ejemplo.com</p>
-          </article>
+        <div id="scan-empty" class="rounded-2xl border border-dashed border-line px-6 py-16 text-center">
+          <p class="font-mono text-[10px] uppercase tracking-[0.18em] text-faint">Sin escaneos</p>
+          <p class="mt-4 text-[18px] font-semibold tracking-[-0.03em]">El panel está en blanco</p>
+          <p class="mx-auto mt-2 max-w-md text-[14px] leading-relaxed text-muted">
+            Escriba un dominio arriba y pulse Escanear. El motor rellenará el score, los conteos y la matriz.
+          </p>
         </div>
 
-        <div class="overflow-hidden rounded-2xl border border-line">
-          <table class="w-full text-left text-[13px]">
-            <thead class="border-b border-line bg-canvas font-mono text-[10px] uppercase tracking-[0.14em] text-faint">
-              <tr>
-                <th class="px-4 py-3 font-medium">Severidad</th>
-                <th class="px-4 py-3 font-medium">Código</th>
-                <th class="px-4 py-3 font-medium">Hallazgo</th>
-                <th class="hidden px-4 py-3 font-medium sm:table-cell">Módulo</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-line">
-              <tr>
-                <td class="px-4 py-3"><span class="rounded-full bg-signal/10 px-2 py-1 font-mono text-[10px] uppercase tracking-[0.12em] text-signal">Crítico</span></td>
-                <td class="px-4 py-3 font-mono text-[12px]">SSL_CERT_EXPIRING</td>
-                <td class="px-4 py-3">El certificado TLS caduca en menos de 14 días</td>
-                <td class="hidden px-4 py-3 text-muted sm:table-cell">ssl_tls</td>
-              </tr>
-              <tr>
-                <td class="px-4 py-3"><span class="rounded-full bg-ink/10 px-2 py-1 font-mono text-[10px] uppercase tracking-[0.12em]">Alto</span></td>
-                <td class="px-4 py-3 font-mono text-[12px]">HDR_HSTS_MISSING</td>
-                <td class="px-4 py-3">Falta Strict-Transport-Security</td>
-                <td class="hidden px-4 py-3 text-muted sm:table-cell">headers</td>
-              </tr>
-              <tr>
-                <td class="px-4 py-3"><span class="rounded-full bg-ink/10 px-2 py-1 font-mono text-[10px] uppercase tracking-[0.12em]">Alto</span></td>
-                <td class="px-4 py-3 font-mono text-[12px]">PORT_EXPOSED_3389</td>
-                <td class="px-4 py-3">RDP expuesto en el perímetro</td>
-                <td class="hidden px-4 py-3 text-muted sm:table-cell">ports</td>
-              </tr>
-              <tr>
-                <td class="px-4 py-3"><span class="rounded-full border border-line px-2 py-1 font-mono text-[10px] uppercase tracking-[0.12em] text-muted">Medio</span></td>
-                <td class="px-4 py-3 font-mono text-[12px]">HDR_CSP_MISSING</td>
-                <td class="px-4 py-3">Sin Content-Security-Policy</td>
-                <td class="hidden px-4 py-3 text-muted sm:table-cell">headers</td>
-              </tr>
-            </tbody>
-          </table>
+        <div id="scan-loading" hidden class="rounded-2xl border border-line px-6 py-12 text-center">
+          <p class="font-mono text-[10px] uppercase tracking-[0.18em] text-faint">Escaneando</p>
+          <p id="loading-host" class="mt-3 text-[18px] font-semibold tracking-[-0.03em]">—</p>
+          <p class="mt-2 text-[14px] text-muted">Cuatro módulos en paralelo. Suele tardar menos de un minuto.</p>
+        </div>
+
+        <div id="scan-results" hidden class="space-y-6">
+          <div class="grid gap-3 sm:grid-cols-4">
+            <article class="rounded-2xl border border-line p-5">
+              <p class="font-mono text-[10px] uppercase tracking-[0.14em] text-faint">Score</p>
+              <p id="stat-score" class="mt-2 text-[32px] font-extrabold tracking-[-0.05em]">—</p>
+            </article>
+            <article class="rounded-2xl border border-line p-5">
+              <p class="font-mono text-[10px] uppercase tracking-[0.14em] text-faint">Críticos</p>
+              <p id="stat-critical" class="mt-2 text-[32px] font-extrabold tracking-[-0.05em]">0</p>
+            </article>
+            <article class="rounded-2xl border border-line p-5">
+              <p class="font-mono text-[10px] uppercase tracking-[0.14em] text-faint">Altos</p>
+              <p id="stat-high" class="mt-2 text-[32px] font-extrabold tracking-[-0.05em]">0</p>
+            </article>
+            <article class="rounded-2xl border border-line p-5">
+              <p class="font-mono text-[10px] uppercase tracking-[0.14em] text-faint">Dominio</p>
+              <p id="stat-domain" class="mt-3 text-[14px] font-semibold tracking-[-0.02em]">—</p>
+            </article>
+          </div>
+
+          <div class="overflow-hidden rounded-2xl border border-line">
+            <table class="w-full text-left text-[13px]">
+              <thead class="border-b border-line bg-canvas font-mono text-[10px] uppercase tracking-[0.14em] text-faint">
+                <tr>
+                  <th class="px-4 py-3 font-medium">Severidad</th>
+                  <th class="px-4 py-3 font-medium">Código</th>
+                  <th class="px-4 py-3 font-medium">Hallazgo</th>
+                  <th class="hidden px-4 py-3 font-medium sm:table-cell">Módulo</th>
+                </tr>
+              </thead>
+              <tbody id="findings-body" class="divide-y divide-line"></tbody>
+            </table>
+          </div>
         </div>
       </section>
 
-      <!-- ── Dominios ── -->
       <section id="panel-dominios" class="panel space-y-6" data-panel="dominios" hidden>
         <div class="flex flex-wrap items-end justify-between gap-4">
           <div>
             <h2 class="text-[20px] font-bold tracking-[-0.03em]">Mis dominios</h2>
-            <p id="domains-caption" class="mt-1 text-[14px] text-muted">Un dominio en monitoreo.</p>
+            <p id="domains-caption" class="mt-1 text-[14px] text-muted">Aún no hay dominios en monitoreo.</p>
           </div>
           <button type="button" id="add-domain-btn"
             class="rounded-xl border border-ink px-4 py-2.5 text-[13px] font-semibold outline-none transition hover:bg-ink hover:text-paper">
             Añadir dominio
           </button>
         </div>
-
-        <ul id="domain-list" class="divide-y divide-line rounded-2xl border border-line">
-          <li class="flex items-center justify-between gap-4 px-5 py-4">
-            <div>
-              <p class="text-[14px] font-semibold tracking-[-0.02em]">pyme-ejemplo.com</p>
-              <p class="mt-1 font-mono text-[10px] uppercase tracking-[0.14em] text-faint">Último escaneo · hace 2 h</p>
-            </div>
-            <span class="font-mono text-[12px] text-muted">61</span>
-          </li>
-        </ul>
-
+        <ul id="domain-list" class="divide-y divide-line rounded-2xl border border-line"></ul>
         <div id="domains-locked" hidden class="rounded-2xl border border-line px-6 py-10 text-center">
           <p class="text-[15px] font-semibold">Límite de 1 dominio en este plan</p>
           <p class="mx-auto mt-2 max-w-md text-[14px] leading-relaxed text-muted">
@@ -190,7 +192,6 @@
         </div>
       </section>
 
-      <!-- ── Reportes IA ── -->
       <section id="panel-reportes" class="panel" data-panel="reportes" hidden>
         <div id="reportes-unlocked" hidden class="space-y-6">
           <div>
@@ -198,7 +199,7 @@
             <p class="mt-1 text-[14px] text-muted">Traducción a lenguaje de negocio y PDF ejecutivo.</p>
           </div>
           <article class="rounded-2xl border border-line p-6 sm:p-8">
-            <p class="font-mono text-[10px] uppercase tracking-[0.16em] text-faint">pyme-ejemplo.com</p>
+            <p id="report-domain" class="font-mono text-[10px] uppercase tracking-[0.16em] text-faint">Sin escaneo</p>
             <h3 class="mt-3 text-[18px] font-bold tracking-[-0.03em]">Reporte ejecutivo</h3>
             <p class="mt-2 max-w-lg text-[14px] leading-relaxed text-muted">
               Incluye impacto de negocio, pasos de remediación y el Security Score. No altera los hallazgos del motor.
@@ -212,7 +213,6 @@
         <div id="reportes-locked" hidden></div>
       </section>
 
-      <!-- ── API ── -->
       <section id="panel-api" class="panel" data-panel="api" hidden>
         <div id="api-unlocked" hidden class="space-y-6">
           <div>
@@ -220,11 +220,7 @@
             <p class="mt-1 text-[14px] text-muted">Credenciales para el canal MSP. No las comparta fuera del equipo.</p>
           </div>
           <article class="rounded-2xl border border-line p-6 sm:p-8">
-            <p class="font-mono text-[10px] uppercase tracking-[0.16em] text-faint">Clave pública</p>
-            <p class="mt-3 break-all font-mono text-[13px]">zg_live_pk_agencia_25slots</p>
-            <p class="mt-6 font-mono text-[10px] uppercase tracking-[0.16em] text-faint">Clave secreta</p>
-            <p class="mt-3 break-all font-mono text-[13px]">zg_live_sk_••••••••••••4f2a</p>
-            <p class="mt-6 font-mono text-[10px] uppercase tracking-[0.16em] text-faint">Endpoint</p>
+            <p class="font-mono text-[10px] uppercase tracking-[0.16em] text-faint">Endpoint</p>
             <p class="mt-3 break-all font-mono text-[13px]">https://zonguarn.onrender.com/api/v1/scan</p>
           </article>
         </div>
@@ -244,7 +240,7 @@
     <p class="mt-5 text-[16px] font-semibold tracking-[-0.02em]" data-lock-title>Función bloqueada</p>
     <p class="mx-auto mt-2 max-w-md text-[14px] leading-relaxed text-muted" data-lock-body></p>
     <a href="paquetes.html" class="mt-6 inline-flex h-11 items-center rounded-xl bg-signal px-5 text-[14px] font-semibold text-white" data-lock-cta>
-      Haz upgrade a Business para desbloquear
+      Haz upgrade a Business para desbloquear los reportes traducidos por IA
     </a>
   </div>
 </template>
@@ -253,13 +249,34 @@
   import { getDb, getFirebaseAuth, signOutCurrentUser } from './auth-client.js';
   import { fetchUserAccess, planRank } from './permissions.js';
 
-  let userPlan = 'starter';
-
+  const SCAN_ENDPOINT = '/api/v1/scan';
+  const REQUEST_TIMEOUT_MS = 95_000;
+  const LABEL = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/;
+  const SEVERITY_CHIP = {
+    critical: 'bg-signal/10 text-signal',
+    high: 'bg-ink/10 text-ink',
+    medium: 'border border-line text-muted',
+    low: 'border border-line text-muted',
+    info: 'border border-line text-faint',
+  };
+  const SEVERITY_LABEL = {
+    critical: 'Crítico',
+    high: 'Alto',
+    medium: 'Medio',
+    low: 'Bajo',
+    info: 'Info',
+  };
   const PLAN_LABEL = {
     starter: 'Starter',
     business: 'Business',
     agencia: 'Agencia',
   };
+
+  let userPlan = '';
+  let lastDomain = '';
+  let lastScore = '—';
+  let trackedDomains = [];
+  let rescansLeft = 1;
 
   const app = document.getElementById('app');
   const emailNode = document.getElementById('session-email');
@@ -270,7 +287,16 @@
   const addDomainBtn = document.getElementById('add-domain-btn');
   const domainsCaption = document.getElementById('domains-caption');
   const domainsLocked = document.getElementById('domains-locked');
+  const domainList = document.getElementById('domain-list');
   const lockTpl = document.getElementById('empty-lock');
+  const form = document.getElementById('scan-form');
+  const input = document.getElementById('domain');
+  const scanBtn = document.getElementById('scan-btn');
+  const errorText = document.getElementById('domain-error');
+  const emptyState = document.getElementById('scan-empty');
+  const loadingState = document.getElementById('scan-loading');
+  const resultsState = document.getElementById('scan-results');
+  const loadingHost = document.getElementById('loading-host');
 
   function meets(required) {
     return planRank(userPlan) >= planRank(required);
@@ -295,7 +321,7 @@
     rescanBtn.hidden = !isBusinessPlus;
     rescanBtn.textContent = isAgencia
       ? 'Re-escaneo manual'
-      : 'Re-escaneo manual (1 disponible)';
+      : `Re-escaneo manual (${rescansLeft} disponible)`;
 
     domainsCaption.textContent = isAgencia
       ? 'Hasta 25 dominios en el canal MSP.'
@@ -313,8 +339,8 @@
       reportesOn.hidden = true;
       fillLock(reportesOff, {
         title: 'Reportes IA bloqueados',
-        body: 'Starter entrega la matriz cruda. El PDF ejecutivo y la traducción a negocio están en Business.',
-        cta: 'Haz upgrade a Business para desbloquear',
+        body: 'Starter solo muestra la matriz cruda de un dominio. La traducción a negocio y el PDF están en Business.',
+        cta: 'Haz upgrade a Business para desbloquear los reportes traducidos por IA',
       });
     }
 
@@ -329,11 +355,11 @@
       fillLock(apiOff, {
         title: 'API bloqueada',
         body: isBusinessPlus
-          ? 'La API y el multi-tenant son del plan Agencia. Desde aquí no se emiten credenciales.'
-          : 'La API y las integraciones MSP están en Agencia. Primero desbloquee Business para reportes.',
+          ? 'La API y el multi-tenant son del plan Agencia.'
+          : 'Starter no incluye API ni reportes IA. Suba de plan para desbloquear el resto del panel.',
         cta: isBusinessPlus
           ? 'Haz upgrade a Agencia'
-          : 'Haz upgrade a Business para desbloquear',
+          : 'Haz upgrade a Business para desbloquear los reportes traducidos por IA',
       });
     }
   }
@@ -349,34 +375,227 @@
     });
   }
 
+  function normalizeDomain(raw) {
+    let value = raw.trim().toLowerCase();
+    if (!value) return null;
+    value = value.replace(/^[a-z][a-z0-9+.-]*:\/\//, '');
+    value = value.split(/[/?#]/)[0].split('@').pop().split(':')[0];
+    if (!value || value.length > 253) return null;
+    const labels = value.split('.');
+    if (labels.length < 2) return null;
+    if (!labels.every((label) => label.length <= 63 && LABEL.test(label))) return null;
+    return value;
+  }
+
+  function showScanView(name) {
+    emptyState.hidden = name !== 'empty';
+    loadingState.hidden = name !== 'loading';
+    resultsState.hidden = name !== 'results';
+  }
+
+  function showDomainError(message) {
+    errorText.textContent = message;
+    errorText.classList.remove('hidden');
+    input.setAttribute('aria-invalid', 'true');
+  }
+
+  function clearDomainError() {
+    errorText.textContent = '';
+    errorText.classList.add('hidden');
+    input.removeAttribute('aria-invalid');
+  }
+
+  function renderDomains() {
+    domainList.replaceChildren();
+    if (!trackedDomains.length) {
+      const empty = document.createElement('li');
+      empty.className = 'px-5 py-8 text-center text-[14px] text-muted';
+      empty.textContent = 'Todavía no hay dominios. Lance un escaneo para registrar el primero.';
+      domainList.appendChild(empty);
+      return;
+    }
+    trackedDomains.forEach((item) => {
+      const row = document.createElement('li');
+      row.className = 'flex items-center justify-between gap-4 px-5 py-4';
+      const left = document.createElement('div');
+      const name = document.createElement('p');
+      name.className = 'text-[14px] font-semibold tracking-[-0.02em]';
+      name.textContent = item.domain;
+      const meta = document.createElement('p');
+      meta.className = 'mt-1 font-mono text-[10px] uppercase tracking-[0.14em] text-faint';
+      meta.textContent = item.when;
+      left.append(name, meta);
+      const score = document.createElement('span');
+      score.className = 'font-mono text-[12px] text-muted';
+      score.textContent = String(item.score);
+      row.append(left, score);
+      domainList.appendChild(row);
+    });
+  }
+
+  function rememberDomain(domain, score) {
+    const entry = { domain, score, when: 'Último escaneo · ahora' };
+    const exists = trackedDomains.findIndex((item) => item.domain === domain);
+    if (exists >= 0) {
+      trackedDomains[exists] = entry;
+      return;
+    }
+    if (userPlan !== 'agencia' && trackedDomains.length >= 1) {
+      trackedDomains[0] = entry;
+      return;
+    }
+    trackedDomains.unshift(entry);
+  }
+
+  function severityCell(severity) {
+    const wrap = document.createElement('td');
+    wrap.className = 'px-4 py-3';
+    const chip = document.createElement('span');
+    chip.className = `rounded-full px-2 py-1 font-mono text-[10px] uppercase tracking-[0.12em] ${SEVERITY_CHIP[severity] || SEVERITY_CHIP.info}`;
+    chip.textContent = SEVERITY_LABEL[severity] || severity || 'Info';
+    wrap.appendChild(chip);
+    return wrap;
+  }
+
+  function textCell(value, extraClass) {
+    const cell = document.createElement('td');
+    cell.className = extraClass;
+    cell.textContent = value || '—';
+    return cell;
+  }
+
+  function renderResults(report, domain) {
+    const score = report.score_available ? report.security_score : null;
+    const counts = Object.assign(
+      { critical: 0, high: 0, medium: 0, total: 0 },
+      report.findings_summary || {},
+    );
+    const findings = Array.isArray(report.findings) ? report.findings : [];
+
+    lastDomain = report.domain || domain;
+    lastScore = score === null || score === undefined ? '—' : String(score);
+
+    document.getElementById('stat-score').textContent = lastScore;
+    const criticalNode = document.getElementById('stat-critical');
+    criticalNode.textContent = String(counts.critical || 0);
+    criticalNode.classList.toggle('text-signal', (counts.critical || 0) > 0);
+    document.getElementById('stat-high').textContent = String(counts.high || 0);
+    document.getElementById('stat-domain').textContent = lastDomain;
+    document.getElementById('report-domain').textContent = lastDomain;
+
+    const body = document.getElementById('findings-body');
+    body.replaceChildren();
+    if (!findings.length) {
+      const row = document.createElement('tr');
+      const cell = document.createElement('td');
+      cell.colSpan = 4;
+      cell.className = 'px-4 py-8 text-center text-muted';
+      cell.textContent = 'El motor no confirmó hallazgos en este dominio.';
+      row.appendChild(cell);
+      body.appendChild(row);
+    } else {
+      findings.forEach((finding) => {
+        const row = document.createElement('tr');
+        row.append(
+          severityCell(finding.severity),
+          textCell(finding.code || '', 'px-4 py-3 font-mono text-[12px]'),
+          textCell(finding.title || '', 'px-4 py-3'),
+          textCell(finding.module || '', 'hidden px-4 py-3 text-muted sm:table-cell'),
+        );
+        body.appendChild(row);
+      });
+    }
+
+    rememberDomain(lastDomain, lastScore);
+    renderDomains();
+    showScanView('results');
+  }
+
+  async function requestScan(domain) {
+    const controller = new AbortController();
+    const abortTimer = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    try {
+      const response = await fetch(SCAN_ENDPOINT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ domain }),
+        signal: controller.signal,
+      });
+      const payload = await response.json().catch(() => null);
+      if (!response.ok) {
+        throw new Error((payload && payload.detail) || `El servidor respondió ${response.status}.`);
+      }
+      if (!payload || typeof payload !== 'object') {
+        throw new Error('La respuesta del servidor no es un reporte válido.');
+      }
+      return payload;
+    } finally {
+      window.clearTimeout(abortTimer);
+    }
+  }
+
+  async function runScan(domain) {
+    showTab('resumen');
+    clearDomainError();
+    scanBtn.disabled = true;
+    loadingHost.textContent = domain;
+    showScanView('loading');
+    try {
+      const report = await requestScan(domain);
+      renderResults(report, domain);
+    } catch (error) {
+      console.error(error);
+      showScanView(lastDomain ? 'results' : 'empty');
+      showDomainError(error.message || 'No se pudo completar el escaneo.');
+    } finally {
+      scanBtn.disabled = false;
+    }
+  }
+
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const domain = normalizeDomain(input.value);
+    if (!domain) {
+      showDomainError('Indique un dominio válido, por ejemplo empresa.com');
+      return;
+    }
+    if (userPlan !== 'agencia' && trackedDomains.length >= 1 && trackedDomains[0].domain !== domain) {
+      showTab('dominios');
+      domainsLocked.hidden = false;
+      domainsLocked.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      return;
+    }
+    runScan(domain);
+  });
+
   navItems.forEach((item) => {
     item.addEventListener('click', () => showTab(item.getAttribute('data-tab')));
   });
 
   addDomainBtn.addEventListener('click', () => {
     if (userPlan === 'agencia') {
-      domainsCaption.textContent = 'Añada el dominio del cliente. Capacidad: 25.';
+      input.focus();
       return;
     }
     domainsLocked.hidden = false;
     domainsLocked.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   });
 
-  let rescansLeft = 1;
   rescanBtn.addEventListener('click', () => {
-    if (userPlan === 'agencia') {
-      rescanBtn.textContent = 'Re-escaneo lanzado';
+    if (!lastDomain) {
+      input.focus();
       return;
     }
-    if (rescansLeft <= 0) return;
-    rescansLeft -= 1;
-    rescanBtn.textContent = rescansLeft
-      ? `Re-escaneo manual (${rescansLeft} disponible)`
-      : 'Re-escaneo manual (0 disponible)';
-    if (!rescansLeft) {
-      rescanBtn.disabled = true;
-      rescanBtn.classList.add('opacity-50');
+    if (userPlan !== 'agencia') {
+      if (rescansLeft <= 0) return;
+      rescansLeft -= 1;
+      rescanBtn.textContent = `Re-escaneo manual (${rescansLeft} disponible)`;
+      if (!rescansLeft) {
+        rescanBtn.disabled = true;
+        rescanBtn.classList.add('opacity-50');
+      }
     }
+    runScan(lastDomain);
   });
 
   document.getElementById('download-pdf').addEventListener('click', (event) => {
@@ -406,14 +625,16 @@
 
     getDb();
     const profile = await fetchUserAccess(user);
-    if (!profile) {
+    if (!profile || !profile.plan) {
       window.location.replace('paquetes.html');
       return;
     }
 
-    userPlan = profile.plan || 'starter';
+    userPlan = profile.plan;
     emailNode.textContent = user.email || profile.email || user.displayName || '';
     applyPlanUi();
+    renderDomains();
+    showScanView('empty');
     showTab('resumen');
     app.hidden = false;
   });
