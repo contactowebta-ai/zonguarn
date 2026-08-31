@@ -65,8 +65,8 @@
       <h2 class="mt-3 text-[24px] font-bold tracking-[-0.03em]">Starter</h2>
       <p class="mt-6 text-[40px] font-extrabold tracking-[-0.05em]">$19</p>
       <p class="mt-2 font-mono text-[10px] uppercase tracking-[0.14em] text-faint">Pago único</p>
-      <button type="button" data-plan="starter"
-        class="mt-10 rounded-2xl border border-ink bg-paper px-5 py-4 text-[15px] font-semibold outline-none transition hover:bg-ink hover:text-paper focus-visible:ring-4 focus-visible:ring-ink/15">
+      <button type="button" data-plan="starter" disabled
+        class="mt-10 rounded-2xl border border-ink bg-paper px-5 py-4 text-[15px] font-semibold outline-none transition hover:bg-ink hover:text-paper focus-visible:ring-4 focus-visible:ring-ink/15 opacity-60 disabled:cursor-not-allowed">
         Pagar Starter
       </button>
     </article>
@@ -76,8 +76,8 @@
       <h2 class="mt-3 text-[24px] font-bold tracking-[-0.03em]">Business</h2>
       <p class="mt-6 text-[40px] font-extrabold tracking-[-0.05em]">$89</p>
       <p class="mt-2 font-mono text-[10px] uppercase tracking-[0.14em] text-faint">USD / mes</p>
-      <button type="button" data-plan="business"
-        class="mt-10 rounded-2xl bg-signal px-5 py-4 text-[15px] font-semibold text-white shadow-[0_8px_24px_-10px_rgba(255,45,45,0.65)] outline-none transition hover:bg-signal/90 focus-visible:ring-4 focus-visible:ring-signal/25">
+      <button type="button" data-plan="business" disabled
+        class="mt-10 rounded-2xl bg-signal px-5 py-4 text-[15px] font-semibold text-white shadow-[0_8px_24px_-10px_rgba(255,45,45,0.65)] outline-none transition hover:bg-signal/90 focus-visible:ring-4 focus-visible:ring-signal/25 opacity-60 disabled:cursor-not-allowed">
         Suscribirme
       </button>
     </article>
@@ -87,8 +87,8 @@
       <h2 class="mt-3 text-[24px] font-bold tracking-[-0.03em]">Agencia</h2>
       <p class="mt-6 text-[40px] font-extrabold tracking-[-0.05em]">$259</p>
       <p class="mt-2 font-mono text-[10px] uppercase tracking-[0.14em] text-faint">USD / mes</p>
-      <button type="button" data-plan="agencia"
-        class="mt-10 rounded-2xl border border-ink bg-paper px-5 py-4 text-[15px] font-semibold outline-none transition hover:bg-ink hover:text-paper focus-visible:ring-4 focus-visible:ring-ink/15">
+      <button type="button" data-plan="agencia" disabled
+        class="mt-10 rounded-2xl border border-ink bg-paper px-5 py-4 text-[15px] font-semibold outline-none transition hover:bg-ink hover:text-paper focus-visible:ring-4 focus-visible:ring-ink/15 opacity-60 disabled:cursor-not-allowed">
         Suscribirme
       </button>
     </article>
@@ -98,7 +98,7 @@
 </main>
 
 <script type="module">
-  import { getFirebaseAuth, watchAuth } from './auth-client.js';
+  import { getFirebaseAuth } from './auth-client.js';
   import { STRIPE_PRICES } from './stripe-prices.js';
 
   const note = document.getElementById('checkout-note');
@@ -113,69 +113,84 @@
     note.textContent = 'Pago cancelado. Puede intentarlo de nuevo.';
   }
 
-  watchAuth(() => {});
+  const auth = getFirebaseAuth();
 
   function showNote(message) {
     note.textContent = message;
   }
 
-  function restoreCheckoutUi() {
-    showNote('');
+  function setPayButtonsEnabled(enabled) {
     payButtons.forEach((button) => {
-      button.disabled = false;
-      button.classList.remove('opacity-60');
+      button.disabled = !enabled;
+      button.classList.toggle('opacity-60', !enabled);
       button.textContent = originalLabels.get(button);
     });
   }
 
+  function restoreCheckoutUi() {
+    showNote('');
+    setPayButtonsEnabled(Boolean(auth.currentUser));
+  }
+
+  auth.onAuthStateChanged((user) => {
+    if (user) {
+      setPayButtonsEnabled(true);
+      return;
+    }
+    window.location.replace('login.html');
+  });
+
+  async function startCheckout(event) {
+    event.preventDefault();
+
+    if (!auth.currentUser) {
+      alert('Sesión no detectada');
+      return;
+    }
+
+    const button = event.currentTarget;
+    const plan = button.getAttribute('data-plan');
+    const price_id = STRIPE_PRICES[plan];
+    if (!price_id) {
+      restoreCheckoutUi();
+      showNote('Falta el Price ID de Stripe en stripe-prices.js.');
+      return;
+    }
+
+    button.disabled = true;
+    button.classList.add('opacity-60');
+    showNote('Creando sesión de Stripe…');
+
+    try {
+      console.log('Enviando petición a FastAPI para el producto:', price_id);
+      const response = await fetch('/api/v1/checkout/create-session', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          price_id,
+          customer_email: auth.currentUser.email,
+        }),
+      });
+      if (!response.ok) {
+        const errData = await response.json().catch(() => ({}));
+        throw new Error(errData.detail || 'Error HTTP ' + response.status);
+      }
+      const data = await response.json();
+      if (!data?.url) {
+        throw new Error('Stripe no devolvió una URL de Checkout.');
+      }
+      window.location.href = data.url;
+    } catch (error) {
+      console.error(error);
+      restoreCheckoutUi();
+    }
+  }
+
   payButtons.forEach((button) => {
-    button.addEventListener('click', async () => {
-      const auth = getFirebaseAuth();
-      if (!auth.currentUser) {
-        restoreCheckoutUi();
-        alert('La sesión no se ha validado aún. Intenta en un segundo.');
-        return;
-      }
-
-      const plan = button.getAttribute('data-plan');
-      const price_id = STRIPE_PRICES[plan];
-      if (!price_id) {
-        restoreCheckoutUi();
-        showNote('Falta el Price ID de Stripe en stripe-prices.js.');
-        return;
-      }
-
-      button.disabled = true;
-      button.classList.add('opacity-60');
-      showNote('Creando sesión de Stripe…');
-
-      try {
-        console.log('Enviando petición a FastAPI para el producto:', price_id);
-        const response = await fetch('/api/v1/checkout/create-session', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Accept: 'application/json',
-          },
-          body: JSON.stringify({
-            price_id,
-            customer_email: auth.currentUser.email,
-          }),
-        });
-        if (!response.ok) {
-          const errData = await response.json().catch(() => ({}));
-          throw new Error(errData.detail || 'Error HTTP ' + response.status);
-        }
-        const data = await response.json();
-        if (!data?.url) {
-          throw new Error('Stripe no devolvió una URL de Checkout.');
-        }
-        window.location.href = data.url;
-      } catch (error) {
-        console.error(error);
-        restoreCheckoutUi();
-      }
-    });
+    button.addEventListener('click', startCheckout);
   });
 </script>
 </body>
