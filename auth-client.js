@@ -3,10 +3,9 @@ import {
   GoogleAuthProvider,
   createUserWithEmailAndPassword,
   getAuth,
-  getRedirectResult,
   onAuthStateChanged,
   signInWithEmailAndPassword,
-  signInWithRedirect,
+  signInWithPopup,
   signOut,
   updateProfile,
 } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js";
@@ -209,17 +208,11 @@ export async function signInWithGoogle() {
   const auth = getFirebaseAuth();
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: "select_account" });
-  console.log("Iniciando redirección a Google...");
-  await signInWithRedirect(auth, provider);
-}
-
-export async function completeGoogleRedirect() {
-  const result = await getRedirectResult(getFirebaseAuth());
-  if (!result?.user) return null;
-  ensureUserProfile(result.user).catch((error) => {
+  const credential = await signInWithPopup(auth, provider);
+  ensureUserProfile(credential.user).catch((error) => {
     console.error("Detalle del error de Auth:", error);
   });
-  return result.user;
+  return credential;
 }
 
 export function bindAuthUi({ form, googleButton, errorNode, submitButton, onSubmit }) {
@@ -242,22 +235,13 @@ export function bindAuthUi({ form, googleButton, errorNode, submitButton, onSubm
     errorNode.textContent = message;
   };
 
-  const resumeAuthenticated = (user) => {
-    if (!user) return;
-    setBusy(true);
-    ensureUserProfile(user).catch((error) => {
-      console.error("Detalle del error de Auth:", error);
-    });
-    window.location.href = CHECKOUT;
-  };
-
   const run = async (action) => {
     showError("");
     setBusy(true);
     try {
       const user = await action();
       if (user) {
-        window.location.href = CHECKOUT;
+        window.location.href = DASHBOARD;
       }
     } catch (error) {
       showError(mapAuthError(error));
@@ -273,47 +257,21 @@ export function bindAuthUi({ form, googleButton, errorNode, submitButton, onSubm
   }
 
   if (googleButton) {
-    googleButton.addEventListener("click", async () => {
+    googleButton.addEventListener("click", () => {
       showError("");
       setBusy(true);
-      try {
-        await signInWithGoogle();
-      } catch (error) {
-        console.error("Detalle del error de Auth:", error);
-        setBusy(false);
-        if (errorNode) {
-          errorNode.hidden = false;
-          errorNode.innerText = "Error: " + (error.code || error.message);
-        }
-      }
+      signInWithGoogle()
+        .then((result) => {
+          window.location.href = DASHBOARD;
+        })
+        .catch((error) => {
+          console.error(error);
+          setBusy(false);
+          if (errorNode) {
+            errorNode.hidden = false;
+            errorNode.innerText = "Error: " + (error.code || error.message);
+          }
+        });
     });
   }
-
-  setBusy(true);
-  completeGoogleRedirect()
-    .then((redirectUser) => {
-      if (redirectUser) {
-        window.location.href = CHECKOUT;
-        return;
-      }
-      setBusy(false);
-      watchAuth((user) => {
-        if (user) {
-          resumeAuthenticated(user);
-        }
-      });
-    })
-    .catch((error) => {
-      console.error("Detalle del error de Auth:", error);
-      setBusy(false);
-      if (errorNode) {
-        errorNode.hidden = false;
-        errorNode.innerText = "Error: " + (error.code || error.message);
-      }
-      watchAuth((user) => {
-        if (user) {
-          resumeAuthenticated(user);
-        }
-      });
-    });
 }

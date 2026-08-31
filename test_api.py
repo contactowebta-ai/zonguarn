@@ -610,6 +610,13 @@ class TestHealth(_ApiTestCase):
         self.client.get("/health")
         self.scan_mock.assert_not_awaited()
 
+    def test_coop_permite_popups(self):
+        respuesta = self.client.get("/health")
+        self.assertEqual(
+            respuesta.headers.get("cross-origin-opener-policy"),
+            "same-origin-allow-popups",
+        )
+
 
 class TestCreateCheckoutSession(unittest.TestCase):
     def test_sin_clave_secreta_es_503(self):

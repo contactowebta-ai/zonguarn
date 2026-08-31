@@ -369,6 +369,13 @@ app = FastAPI(
     ),
 )
 
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["Cross-Origin-Opener-Policy"] = "same-origin-allow-popups"
+    return response
+
 # Sin credenciales: la API no usa cookies ni sesiones, asi que no hay nada que
 # un origen autorizado pueda robar mas alla de lo que ya puede pedir el mismo.
 app.add_middleware(

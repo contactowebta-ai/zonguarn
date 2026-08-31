@@ -150,7 +150,8 @@
 </main>
 
 <script type="module">
-  import { bindAuthUi, signInWithEmail } from './auth-client.js';
+  import { GoogleAuthProvider, signInWithPopup } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js";
+  import { bindAuthUi, getFirebaseAuth, signInWithEmail } from './auth-client.js';
 
   document.querySelectorAll('[data-anim]').forEach((el) => el.classList.add('is-in'));
 
@@ -158,13 +159,29 @@
 
   bindAuthUi({
     form: document.getElementById('login-form'),
-    googleButton,
     errorNode: document.getElementById('auth-error'),
     submitButton: document.getElementById('login-submit'),
     onSubmit: () => signInWithEmail({
       email: document.getElementById('email').value.trim(),
       password: document.getElementById('password').value,
     }),
+  });
+
+  googleButton.addEventListener('click', () => {
+    const auth = getFirebaseAuth();
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+    googleButton.disabled = true;
+    googleButton.classList.add('opacity-60');
+    signInWithPopup(auth, provider)
+      .then((result) => {
+        window.location.href = 'dashboard.html';
+      })
+      .catch((error) => {
+        console.error(error);
+        googleButton.disabled = false;
+        googleButton.classList.remove('opacity-60');
+      });
   });
 </script>
 </body>
