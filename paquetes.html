@@ -98,56 +98,82 @@
 </main>
 
 <script type="module">
-  import { getCurrentUser, startCheckoutSession, watchAuth } from './auth-client.js';
-  import { STRIPE_PRODUCTS } from './stripe-prices.js';
+  import { getFirebaseAuth, watchAuth } from './auth-client.js';
+  import { STRIPE_PRICES } from './stripe-prices.js';
 
   const note = document.getElementById('checkout-note');
+  const payButtons = document.querySelectorAll('[data-plan]');
+  const originalLabels = new Map();
+  payButtons.forEach((button) => {
+    originalLabels.set(button, button.textContent);
+  });
+
   const params = new URLSearchParams(window.location.search);
   if (params.get('checkout') === 'cancel') {
     note.textContent = 'Pago cancelado. Puede intentarlo de nuevo.';
   }
 
-  let currentUser = null;
-  watchAuth((user) => {
-    currentUser = user;
-  });
+  watchAuth(() => {});
 
   function showNote(message) {
     note.textContent = message;
   }
 
-  document.querySelectorAll('[data-plan]').forEach((button) => {
+  function restoreCheckoutUi() {
+    showNote('');
+    payButtons.forEach((button) => {
+      button.disabled = false;
+      button.classList.remove('opacity-60');
+      button.textContent = originalLabels.get(button);
+    });
+  }
+
+  payButtons.forEach((button) => {
     button.addEventListener('click', async () => {
-      const user = getCurrentUser() || currentUser;
-      if (!user) {
-        window.location.assign('login.html');
+      const auth = getFirebaseAuth();
+      if (!auth.currentUser) {
+        restoreCheckoutUi();
+        alert('La sesión no se ha validado aún. Intenta en un segundo.');
         return;
       }
 
       const plan = button.getAttribute('data-plan');
-      const productId = STRIPE_PRODUCTS[plan];
-      if (!productId || !productId.startsWith('prod_')) {
-        showNote('Falta el Product ID de Stripe en stripe-prices.js.');
+      const price_id = STRIPE_PRICES[plan];
+      if (!price_id) {
+        restoreCheckoutUi();
+        showNote('Falta el Price ID de Stripe en stripe-prices.js.');
         return;
       }
 
-      const previous = button.textContent;
       button.disabled = true;
       button.classList.add('opacity-60');
       showNote('Creando sesión de Stripe…');
 
       try {
-        await startCheckoutSession(productId);
-      } catch (error) {
-        const code = error?.code || error?.message;
-        if (code === 'unauthenticated') {
-          window.location.assign('login.html');
-          return;
+        console.log('Enviando petición a FastAPI para el producto:', price_id);
+        const response = await fetch('/api/v1/checkout/create-session', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify({
+            price_id,
+            customer_email: auth.currentUser.email,
+          }),
+        });
+        if (!response.ok) {
+          const errData = await response.json().catch(() => ({}));
+          throw new Error(errData.detail || 'Error HTTP ' + response.status);
         }
-        showNote(error?.message || 'No se pudo iniciar el pago.');
-        button.disabled = false;
-        button.classList.remove('opacity-60');
-        button.textContent = previous;
+        const data = await response.json();
+        if (!data?.url) {
+          throw new Error('Stripe no devolvió una URL de Checkout.');
+        }
+        window.location.href = data.url;
+      } catch (error) {
+        console.error(error);
+        restoreCheckoutUi();
       }
     });
   });

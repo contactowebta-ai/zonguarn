@@ -52,7 +52,7 @@ export function getFirebaseApp() {
   return getApps().length ? getApp() : initializeApp(firebaseConfig);
 }
 
-function getFirebaseAuth() {
+export function getFirebaseAuth() {
   if (!authInstance) {
     authInstance = getAuth(getFirebaseApp());
   }

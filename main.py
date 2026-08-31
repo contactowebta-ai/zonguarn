@@ -308,6 +308,23 @@ class CheckoutSessionResponse(BaseModel):
     url: str = ""
 
 
+class CreateCheckoutSessionRequest(BaseModel):
+    price_id: str = Field(
+        min_length=1,
+        validation_alias=AliasChoices("price_id", "priceId"),
+        description="Price ID (price_...) o Product ID (prod_...) del botón de pago.",
+    )
+    customer_email: str = Field(
+        min_length=1,
+        validation_alias=AliasChoices("customer_email", "customerEmail"),
+    )
+
+
+CHECKOUT_SUCCESS_URL = "https://zonguarn.onrender.com/dashboard.html"
+CHECKOUT_CANCEL_URL = "https://zonguarn.onrender.com/paquetes.html"
+STARTER_PRODUCT_ID = "prod_VAH61vnYjVVezY"
+
+
 # ---------------------------------------------------------------------------
 # Aplicacion
 # ---------------------------------------------------------------------------
@@ -326,6 +343,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # El lock evita el cache stampede: dos peticiones simultaneas con el mismo
     # miss no deben pagar dos llamadas al LLM. Se liga al event loop del lifespan.
     app.state.translation_cache_lock = asyncio.Lock()
+    stripe.api_key = os.getenv("STRIPE_SECRET_KEY", "").strip() or None
     logger.info(
         "Zonguarn API %s lista (escaneos simultaneos: %s, timeout: %.0fs)",
         API_VERSION,
@@ -870,6 +888,53 @@ async def translate(
     return combined
 
 
+def _resolve_checkout_price(catalog_id: str) -> tuple[str, str]:
+    """Devuelve (price_id, mode). Starter es pago único; el resto, suscripción."""
+    catalog_id = catalog_id.strip()
+    if catalog_id.startswith("prod_"):
+        product = stripe.Product.retrieve(catalog_id)
+        default_price = product.get("default_price") if isinstance(product, dict) else product.default_price
+        if isinstance(default_price, dict):
+            price_id = str(default_price.get("id") or "")
+        else:
+            price_id = str(default_price or "")
+        if not price_id.startswith("price_"):
+            raise ValueError("El producto de Stripe no tiene un Default price.")
+        mode = "payment" if catalog_id == STARTER_PRODUCT_ID else "subscription"
+        return price_id, mode
+
+    if not catalog_id.startswith("price_"):
+        raise ValueError("Falta un price_id de Stripe válido.")
+
+    price = stripe.Price.retrieve(catalog_id)
+    price_type = price.get("type") if isinstance(price, dict) else price.type
+    product = price.get("product") if isinstance(price, dict) else price.product
+    product_id = product if isinstance(product, str) else getattr(product, "id", "")
+    if product_id == STARTER_PRODUCT_ID or price_type != "recurring":
+        return catalog_id, "payment"
+    return catalog_id, "subscription"
+
+
+def _create_public_checkout_session(price_id: str, customer_email: str) -> dict[str, str]:
+    stripe.api_key = os.getenv("STRIPE_SECRET_KEY", "").strip()
+    if not stripe.api_key:
+        raise RuntimeError("STRIPE_SECRET_KEY no está configurada.")
+
+    resolved_price, mode = _resolve_checkout_price(price_id)
+    session = stripe.checkout.Session.create(
+        mode=mode,
+        line_items=[{"price": resolved_price, "quantity": 1}],
+        customer_email=customer_email,
+        success_url=CHECKOUT_SUCCESS_URL,
+        cancel_url=CHECKOUT_CANCEL_URL,
+        metadata={"customerEmail": customer_email, "catalogId": price_id},
+    )
+    url = session.get("url") if isinstance(session, dict) else session.url
+    if not url:
+        raise RuntimeError("Stripe no devolvió una URL de Checkout.")
+    return {"url": str(url)}
+
+
 def _bearer_token(request: Request) -> str:
     header = request.headers.get("authorization") or request.headers.get("Authorization") or ""
     scheme, _, token = header.partition(" ")
@@ -934,6 +999,51 @@ async def checkout_session(
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Stripe no está configurado en el servidor.",
+        ) from exc
+
+
+@app.post(
+    f"{API_PREFIX}/checkout/create-session",
+    summary="Crea una sesión de Stripe Checkout y devuelve su URL",
+    responses={
+        200: {"description": "URL de Checkout."},
+        400: {"model": ErrorResponse, "description": "price_id o email inválidos."},
+        503: {"model": ErrorResponse, "description": "Falta STRIPE_SECRET_KEY."},
+    },
+)
+async def create_checkout_session_endpoint(
+    payload: CreateCheckoutSessionRequest,
+) -> dict[str, str]:
+    """Genera la sesión que el frontend usa para redirigir a Stripe."""
+    stripe.api_key = os.getenv("STRIPE_SECRET_KEY", "").strip()
+    if not stripe.api_key:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Stripe no está configurado en el servidor.",
+        )
+
+    try:
+        return await asyncio.to_thread(
+            _create_public_checkout_session,
+            payload.price_id.strip(),
+            payload.customer_email.strip(),
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+    except RuntimeError as exc:
+        logger.error("No se pudo crear la sesión de Checkout: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Stripe no está configurado en el servidor.",
+        ) from exc
+    except Exception as exc:
+        logger.exception("stripe.checkout.Session.create falló")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc) or "No se pudo crear la sesión de Stripe.",
         ) from exc
 
 

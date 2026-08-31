@@ -41,6 +41,7 @@ from orchestrator import DomainScanReport, ModuleOutcome
 SCAN_URL = "/api/v1/scan"
 TRANSLATE_URL = "/api/v1/translate"
 STRIPE_WEBHOOK_URL = "/api/v1/webhook/stripe"
+CREATE_SESSION_URL = "/api/v1/checkout/create-session"
 
 # Varias pruebas provocan errores a proposito y el manejador los registra con su
 # traza. Silenciar el logger deja legible la salida de la suite.
@@ -608,6 +609,64 @@ class TestHealth(_ApiTestCase):
         # vez que un tercero tiene problemas.
         self.client.get("/health")
         self.scan_mock.assert_not_awaited()
+
+
+class TestCreateCheckoutSession(unittest.TestCase):
+    def test_sin_clave_secreta_es_503(self):
+        with mock.patch.dict(os.environ, {"STRIPE_SECRET_KEY": ""}, clear=False):
+            with TestClient(main.app) as client:
+                respuesta = client.post(
+                    CREATE_SESSION_URL,
+                    json={"price_id": "price_abc", "customer_email": "pago@empresa.com"},
+                )
+        self.assertEqual(respuesta.status_code, 503)
+
+    def test_devuelve_la_url_de_checkout(self):
+        session = mock.Mock()
+        session.url = "https://checkout.stripe.com/c/pay/cs_test"
+        with mock.patch.dict(os.environ, {"STRIPE_SECRET_KEY": "sk_test_x"}):
+            with mock.patch.object(main.stripe.Price, "retrieve", return_value={"type": "recurring", "product": "prod_biz"}):
+                with mock.patch.object(main.stripe.checkout.Session, "create", return_value=session) as create:
+                    with TestClient(main.app) as client:
+                        respuesta = client.post(
+                            CREATE_SESSION_URL,
+                            json={
+                                "price_id": "price_business",
+                                "customer_email": "pago@empresa.com",
+                            },
+                        )
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertEqual(respuesta.json(), {"url": "https://checkout.stripe.com/c/pay/cs_test"})
+        kwargs = create.call_args.kwargs
+        self.assertEqual(kwargs["mode"], "subscription")
+        self.assertEqual(kwargs["customer_email"], "pago@empresa.com")
+        self.assertEqual(kwargs["success_url"], main.CHECKOUT_SUCCESS_URL)
+        self.assertEqual(kwargs["cancel_url"], main.CHECKOUT_CANCEL_URL)
+
+    def test_starter_usa_pago_unico(self):
+        session = mock.Mock()
+        session.url = "https://checkout.stripe.com/c/pay/cs_starter"
+        with mock.patch.dict(os.environ, {"STRIPE_SECRET_KEY": "sk_test_x"}):
+            with mock.patch.object(
+                main.stripe.Product,
+                "retrieve",
+                return_value={"default_price": "price_starter"},
+            ):
+                with mock.patch.object(main.stripe.checkout.Session, "create", return_value=session) as create:
+                    with TestClient(main.app) as client:
+                        respuesta = client.post(
+                            CREATE_SESSION_URL,
+                            json={
+                                "price_id": main.STARTER_PRODUCT_ID,
+                                "customer_email": "pago@empresa.com",
+                            },
+                        )
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertEqual(create.call_args.kwargs["mode"], "payment")
+        self.assertEqual(
+            create.call_args.kwargs["line_items"],
+            [{"price": "price_starter", "quantity": 1}],
+        )
 
 
 class TestStripeWebhook(unittest.TestCase):
