@@ -135,5 +135,28 @@ class TestApplyCheckoutCompleted(unittest.TestCase):
         self.assertEqual(store["users/uid-mail"]["email"], "pago@empresa.com")
 
 
+class TestGetUserProfile(unittest.TestCase):
+    def test_devuelve_el_documento(self):
+        store = {"users/uid-1": {"plan": "agencia", "email": "msp@empresa.com"}}
+        db = _FakeClient(store)
+        with mock.patch.object(stripe_billing, "init_firebase_admin", return_value=db):
+            data = stripe_billing.get_user_profile("uid-1")
+        self.assertEqual(data["plan"], "agencia")
+
+    def test_none_si_no_existe(self):
+        db = _FakeClient({})
+        with mock.patch.object(stripe_billing, "init_firebase_admin", return_value=db):
+            self.assertIsNone(stripe_billing.get_user_profile("uid-x"))
+
+    def test_propaga_el_error_de_firestore(self):
+        with mock.patch.object(
+            stripe_billing,
+            "init_firebase_admin",
+            side_effect=RuntimeError("ADC missing"),
+        ):
+            with self.assertRaises(RuntimeError):
+                stripe_billing.get_user_profile("uid-1")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

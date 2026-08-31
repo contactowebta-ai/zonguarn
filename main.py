@@ -61,7 +61,9 @@ from orchestrator import DomainScanReport, scan_domain_async
 from stripe_billing import (
     apply_stripe_event,
     create_checkout_session,
+    get_user_profile,
     init_firebase_admin,
+    public_user_payload,
     verify_firebase_id_token,
 )
 
@@ -346,11 +348,19 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # miss no deben pagar dos llamadas al LLM. Se liga al event loop del lifespan.
     app.state.translation_cache_lock = asyncio.Lock()
     stripe.api_key = os.getenv("STRIPE_SECRET_KEY", "").strip() or None
+    logger.info(
+        "Variables de entorno: STRIPE_SECRET_KEY=%s STRIPE_WEBHOOK_SECRET=%s "
+        "FIREBASE_SERVICE_ACCOUNT_JSON=%s GOOGLE_APPLICATION_CREDENTIALS=%s",
+        "presente" if os.getenv("STRIPE_SECRET_KEY", "").strip() else "ausente",
+        "presente" if os.getenv("STRIPE_WEBHOOK_SECRET", "").strip() else "ausente",
+        "presente" if os.getenv("FIREBASE_SERVICE_ACCOUNT_JSON", "").strip() else "ausente",
+        "presente" if os.getenv("GOOGLE_APPLICATION_CREDENTIALS", "").strip() else "ausente",
+    )
     try:
         if not firebase_admin._apps:
             init_firebase_admin()
     except Exception as exc:
-        logger.warning("Firebase Admin no inicializado al arrancar: %s", exc)
+        logger.error("Firebase Admin no inicializado al arrancar: %s", exc, exc_info=True)
     logger.info(
         "Zonguarn API %s lista (escaneos simultaneos: %s, timeout: %.0fs)",
         API_VERSION,
@@ -954,15 +964,65 @@ def _create_public_checkout_session(price_id: str, customer_email: str) -> dict[
     return {"url": str(url)}
 
 
-def _bearer_token(request: Request) -> str:
+def _bearer_token(request: Request, detail: str = "Inicie sesión.") -> str:
     header = request.headers.get("authorization") or request.headers.get("Authorization") or ""
     scheme, _, token = header.partition(" ")
     if scheme.lower() != "bearer" or not token.strip():
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Inicie sesión para continuar al pago.",
+            detail=detail,
         )
     return token.strip()
+
+
+@app.get(
+    f"{API_PREFIX}/users/me",
+    summary="Perfil y plan del usuario autenticado",
+    responses={
+        401: {"model": ErrorResponse, "description": "Sin sesión de Firebase."},
+        404: {"model": ErrorResponse, "description": "No hay documento de usuario."},
+        503: {"model": ErrorResponse, "description": "Firestore no disponible."},
+    },
+)
+async def users_me(request: Request) -> dict[str, Any]:
+    """Valida el token de Firebase y lee el plan en Firestore (Admin SDK)."""
+    try:
+        decoded = await asyncio.to_thread(
+            verify_firebase_id_token,
+            _bearer_token(request, "Inicie sesión para ver su plan."),
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error("users/me: token de Firebase rechazado: %s", exc, exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Sesión inválida.",
+        ) from exc
+
+    uid = str(decoded.get("uid") or "")
+    if not uid:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Sesión inválida.",
+        )
+
+    try:
+        data = await asyncio.to_thread(get_user_profile, uid)
+    except Exception as exc:
+        logger.error("users/me: error al leer el plan uid=%s: %s", uid, exc, exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="No se pudo verificar la suscripción.",
+        ) from exc
+
+    if data is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No hay un perfil de suscripción para esta cuenta.",
+        )
+
+    return public_user_payload(uid, data, decoded.get("email"))
 
 
 @app.post(

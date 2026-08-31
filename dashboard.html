@@ -703,43 +703,117 @@
   document.getElementById('sign-out').addEventListener('click', signOutAndLeave);
   document.getElementById('sign-out-mobile').addEventListener('click', signOutAndLeave);
 
+  function describeError(error) {
+    if (!error) return { message: 'Error vacío' };
+    const detail = {
+      name: error.name,
+      code: error.code,
+      message: error.message,
+      status: error.status,
+      payload: error.payload,
+    };
+    if (error.customData) detail.customData = error.customData;
+    try {
+      detail.serialized = JSON.stringify(error, Object.getOwnPropertyNames(error));
+    } catch {
+      detail.serialized = String(error);
+    }
+    return detail;
+  }
+
+  function logSubscriptionError(error, source) {
+    console.error('[Zonguarn] Fallo al verificar suscripción', source, describeError(error), error);
+  }
+
+  async function fetchProfileFromApi(user) {
+    const token = await user.getIdToken();
+    const response = await fetch('/api/v1/users/me', {
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+    });
+    const payload = await response.json().catch(() => null);
+    console.info('[Zonguarn] GET /api/v1/users/me', {
+      status: response.status,
+      ok: response.ok,
+      payload,
+    });
+    if (!response.ok) {
+      const error = new Error(
+        (payload && (payload.detail || payload.error)) || `HTTP ${response.status}`,
+      );
+      error.status = response.status;
+      error.payload = payload;
+      error.code = (payload && payload.error) || `http_${response.status}`;
+      throw error;
+    }
+    return payload;
+  }
+
+  async function fetchProfileFromFirestore(uid) {
+    const docSnap = await getDoc(doc(getDb(), 'users', uid));
+    if (!docSnap.exists()) return null;
+    return docSnap.data() || {};
+  }
+
+  function openDashboard(data, user) {
+    currentUid = user.uid;
+    userPlan = data.plan;
+    emailNode.textContent = user.email || data.email || user.displayName || '';
+    applyPlanUi();
+    showTab('resumen');
+    return fetchLatestScan(user.uid, data).then((stored) => {
+      if (stored) restoreScan(stored);
+      else {
+        renderDomains();
+        showScanView('empty');
+      }
+      app.classList.remove('hidden');
+    });
+  }
+
   getFirebaseAuth().onAuthStateChanged(async (user) => {
     if (!user) {
       window.location.replace('login.html');
       return;
     }
 
+    let data = null;
     try {
-      const docSnap = await getDoc(doc(getDb(), 'users', user.uid));
-      if (!docSnap.exists()) {
-        window.location.href = 'paquetes.html';
-        return;
-      }
-
-      const data = docSnap.data() || {};
-      if (!data.plan) {
-        window.location.href = 'paquetes.html';
-        return;
-      }
-
-      currentUid = user.uid;
-      userPlan = data.plan;
-      emailNode.textContent = user.email || data.email || user.displayName || '';
-      applyPlanUi();
-      showTab('resumen');
-
-      const stored = await fetchLatestScan(user.uid, data);
-      if (stored) {
-        restoreScan(stored);
-      } else {
-        renderDomains();
-        showScanView('empty');
-      }
-      app.classList.remove('hidden');
+      data = await fetchProfileFromFirestore(user.uid);
     } catch (error) {
-      console.error('Error Firestore:', error);
-      alert('Error al verificar tu suscripción.');
+      logSubscriptionError(error, 'firestore');
+    }
+
+    if (!data || !data.plan) {
+      try {
+        data = await fetchProfileFromApi(user);
+      } catch (error) {
+        logSubscriptionError(error, 'api');
+        if (error.status === 404) {
+          window.location.href = 'paquetes.html';
+          return;
+        }
+        emailNode.textContent = user.email || user.displayName || '';
+        badge.textContent = 'Plan: —';
+        showScanView('empty');
+        showTab('resumen');
+        app.classList.remove('hidden');
+        return;
+      }
+    }
+
+    if (!data || !data.plan) {
       window.location.href = 'paquetes.html';
+      return;
+    }
+
+    try {
+      await openDashboard(data, user);
+    } catch (error) {
+      logSubscriptionError(error, 'render');
+      app.classList.remove('hidden');
     }
   });
 </script>

@@ -42,6 +42,7 @@ SCAN_URL = "/api/v1/scan"
 TRANSLATE_URL = "/api/v1/translate"
 STRIPE_WEBHOOK_URL = "/api/v1/webhook/stripe"
 CREATE_SESSION_URL = "/api/v1/checkout/create-session"
+USERS_ME_URL = "/api/v1/users/me"
 
 # Varias pruebas provocan errores a proposito y el manejador los registra con su
 # traza. Silenciar el logger deja legible la salida de la suite.
@@ -755,6 +756,47 @@ class TestStripeWebhook(unittest.TestCase):
                         )
         self.assertEqual(respuesta.status_code, 200)
         apply.assert_called_once()
+
+
+class TestUsersMe(unittest.TestCase):
+    def test_sin_token_es_401(self):
+        with TestClient(main.app) as client:
+            respuesta = client.get(USERS_ME_URL)
+        self.assertEqual(respuesta.status_code, 401)
+
+    def test_devuelve_el_plan(self):
+        with mock.patch.object(
+            main, "verify_firebase_id_token", return_value={"uid": "uid-1", "email": "a@b.com"}
+        ), mock.patch.object(
+            main,
+            "get_user_profile",
+            return_value={"plan": "business", "email": "a@b.com", "displayName": "Ana"},
+        ):
+            with TestClient(main.app) as client:
+                respuesta = client.get(USERS_ME_URL, headers={"Authorization": "Bearer tok"})
+        self.assertEqual(respuesta.status_code, 200)
+        cuerpo = respuesta.json()
+        self.assertEqual(cuerpo["plan"], "business")
+        self.assertEqual(cuerpo["uid"], "uid-1")
+        self.assertEqual(cuerpo["email"], "a@b.com")
+
+    def test_sin_perfil_es_404(self):
+        with mock.patch.object(
+            main, "verify_firebase_id_token", return_value={"uid": "uid-1"}
+        ), mock.patch.object(main, "get_user_profile", return_value=None):
+            with TestClient(main.app) as client:
+                respuesta = client.get(USERS_ME_URL, headers={"Authorization": "Bearer tok"})
+        self.assertEqual(respuesta.status_code, 404)
+
+    def test_firestore_caido_es_503(self):
+        with mock.patch.object(
+            main, "verify_firebase_id_token", return_value={"uid": "uid-1"}
+        ), mock.patch.object(
+            main, "get_user_profile", side_effect=RuntimeError("Firestore offline")
+        ):
+            with TestClient(main.app) as client:
+                respuesta = client.get(USERS_ME_URL, headers={"Authorization": "Bearer tok"})
+        self.assertEqual(respuesta.status_code, 503)
 
 
 class TestOpenApi(_ApiTestCase):

@@ -310,3 +310,57 @@ def create_checkout_session(
 def verify_firebase_id_token(token: str) -> dict[str, Any]:
     init_firebase_admin()
     return firebase_auth.verify_id_token(token)
+
+
+def _json_safe(value: Any) -> Any:
+    """Convierte Timestamps de Firestore a JSON plano."""
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    if isinstance(value, dict):
+        return {str(key): _json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(item) for item in value]
+    iso = getattr(value, "isoformat", None)
+    if callable(iso):
+        try:
+            return iso()
+        except TypeError:
+            pass
+    return str(value)
+
+
+def get_user_profile(uid: str) -> dict[str, Any] | None:
+    """Lee `users/{uid}` con el Admin SDK. None si el documento no existe."""
+    if not uid:
+        return None
+    try:
+        db = init_firebase_admin()
+        snap = db.collection("users").document(uid).get()
+    except Exception as exc:
+        logger.error(
+            "Firestore falló al leer users/%s: %s",
+            uid,
+            exc,
+            exc_info=True,
+        )
+        raise
+    if not snap.exists:
+        logger.info("users/%s no existe", uid)
+        return None
+    data = snap.to_dict() or {}
+    logger.info("users/%s plan=%s", uid, data.get("plan"))
+    return data
+
+
+def public_user_payload(
+    uid: str,
+    data: dict[str, Any],
+    email_fallback: str | None = None,
+) -> dict[str, Any]:
+    return {
+        "uid": uid,
+        "email": data.get("email") or email_fallback,
+        "displayName": data.get("displayName"),
+        "plan": data.get("plan"),
+        "lastScan": _json_safe(data.get("lastScan")),
+    }
