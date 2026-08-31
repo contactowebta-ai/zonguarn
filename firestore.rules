@@ -47,6 +47,11 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // Último escaneo del motor por usuario. El cliente lee y escribe el suyo.
+    match /escaneos/{uid} {
+      allow read, write: if isOwner(uid);
+    }
+
     // Ejemplo: reportes ejecutivos / PDF solo Business o Agencia.
     match /reportes_avanzados/{id} {
       allow read, write: if hasMinPlan('business');

@@ -243,11 +243,12 @@
 </template>
 
 <script type="module">
-  import { doc, getDoc } from 'https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js';
+  import { doc, getDoc, setDoc, serverTimestamp } from 'https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js';
   import { getDb, getFirebaseAuth, signOutCurrentUser } from './auth-client.js';
   import { planRank } from './permissions.js';
 
   const SCAN_ENDPOINT = '/api/v1/scan';
+  const SCAN_COLLECTION = 'escaneos';
   const REQUEST_TIMEOUT_MS = 95_000;
   const LABEL = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/;
   const SEVERITY_CHIP = {
@@ -270,6 +271,7 @@
     agencia: 'Agencia',
   };
 
+  let currentUid = '';
   let userPlan = '';
   let lastDomain = '';
   let lastScore = '—';
@@ -298,6 +300,70 @@
 
   function meets(required) {
     return planRank(userPlan) >= planRank(required);
+  }
+
+  function scanDocRef(uid) {
+    return doc(getDb(), SCAN_COLLECTION, uid);
+  }
+
+  function storedReportLooksValid(data) {
+    if (!data || typeof data !== 'object') return false;
+    const domain = String(data.domain || '').trim();
+    const hasFindings = Array.isArray(data.findings);
+    const hasScore = data.security_score !== undefined && data.security_score !== null;
+    return Boolean(domain && (hasFindings || hasScore || data.findings_summary));
+  }
+
+  function reportForStorage(report, uid) {
+    return {
+      uid,
+      domain: report.domain || '',
+      security_score: report.security_score ?? null,
+      score_available: report.score_available !== false,
+      findings_summary: report.findings_summary || {},
+      findings: Array.isArray(report.findings) ? report.findings : [],
+      scanned_at: report.scanned_at || new Date().toISOString(),
+      max_severity: report.max_severity || null,
+      coverage: report.coverage || null,
+      updatedAt: serverTimestamp(),
+    };
+  }
+
+  async function persistScan(uid, report) {
+    if (!uid || !report) return;
+    const payload = reportForStorage(report, uid);
+    try {
+      await setDoc(scanDocRef(uid), payload);
+    } catch (error) {
+      console.error('Error al guardar el escaneo:', error);
+    }
+    try {
+      await setDoc(doc(getDb(), 'users', uid), { lastScan: payload }, { merge: true });
+    } catch (error) {
+      console.error('Error al guardar el escaneo:', error);
+    }
+  }
+
+  async function fetchLatestScan(uid, userData) {
+    if (!uid) return null;
+    try {
+      const snap = await getDoc(scanDocRef(uid));
+      if (snap.exists() && storedReportLooksValid(snap.data())) {
+        return snap.data();
+      }
+    } catch (error) {
+      console.error('Error al recuperar el escaneo:', error);
+    }
+    if (storedReportLooksValid(userData && userData.lastScan)) {
+      return userData.lastScan;
+    }
+    return null;
+  }
+
+  function restoreScan(report) {
+    const domain = String(report.domain || '').trim();
+    if (domain) input.value = domain;
+    renderResults(report, domain, { persist: false });
   }
 
   function fillLock(host, { title, body, cta = 'Hacer upgrade de plan' }) {
@@ -476,7 +542,7 @@
     return cell;
   }
 
-  function renderResults(report, domain) {
+  function renderResults(report, domain, { persist = true } = {}) {
     const score = report.score_available ? report.security_score : null;
     const counts = Object.assign(
       { critical: 0, high: 0, medium: 0, total: 0 },
@@ -528,6 +594,7 @@
     rememberDomain(lastDomain, lastScore);
     renderDomains();
     showScanView('results');
+    if (persist) persistScan(currentUid, report);
   }
 
   async function requestScan(domain) {
@@ -655,12 +722,19 @@
         return;
       }
 
+      currentUid = user.uid;
       userPlan = data.plan;
       emailNode.textContent = user.email || data.email || user.displayName || '';
       applyPlanUi();
-      renderDomains();
-      showScanView('empty');
       showTab('resumen');
+
+      const stored = await fetchLatestScan(user.uid, data);
+      if (stored) {
+        restoreScan(stored);
+      } else {
+        renderDomains();
+        showScanView('empty');
+      }
       app.classList.remove('hidden');
     } catch (error) {
       console.error('Error Firestore:', error);
