@@ -43,6 +43,12 @@
     outline-offset: 0;
     background-color: #fff;
   }
+  #workspace.is-gated {
+    filter: blur(18px);
+    pointer-events: none;
+    user-select: none;
+  }
+  #agencia-gate[hidden] { display: none !important; }
 </style>
 </head>
 
@@ -105,7 +111,8 @@
       </form>
     </section>
 
-    <div class="px-5 py-8 sm:px-8 lg:px-10">
+    <div class="relative min-h-[560px]">
+    <div id="workspace" class="px-5 py-8 sm:px-8 lg:px-10">
 
       <section id="panel-resumen" class="panel space-y-6" data-panel="resumen">
         <div class="flex flex-wrap items-end justify-between gap-4">
@@ -220,6 +227,26 @@
       </section>
 
     </div>
+
+    <div id="agencia-gate" hidden class="absolute inset-0 z-20 flex items-center justify-center px-5 py-10 sm:px-8" role="dialog" aria-modal="true" aria-labelledby="agencia-gate-title">
+      <div class="w-full max-w-[480px] rounded-2xl border border-slate-200 bg-white px-8 py-10 text-center shadow-[0_24px_64px_rgba(15,23,42,0.12)]">
+        <h2 id="agencia-gate-title" class="text-[18px] font-bold tracking-[-0.03em] text-slate-900">ACCESO REQUERIDO: PLAN AGENCIA</h2>
+        <span class="mx-auto mt-5 flex h-11 w-11 items-center justify-center rounded-full bg-slate-100">
+          <svg viewBox="0 0 24 24" class="h-5 w-5 text-slate-400" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+            <rect x="5" y="11" width="14" height="10" rx="2"/>
+            <path d="M8 11V8a4 4 0 0 1 8 0v3"/>
+          </svg>
+        </span>
+        <p class="mx-auto mt-5 max-w-sm text-[14px] leading-relaxed text-slate-500">
+          Esta vista detallada, con reportes de IA y acceso a API, está reservada para el Plan Agencia. Has accedido a la demo. Actualiza ahora para ver tus propios hallazgos completos y desbloquear todas las funciones.
+        </p>
+        <a href="paquetes.html"
+          class="mt-8 inline-flex h-12 items-center justify-center rounded-xl bg-signal px-7 text-[13px] font-semibold tracking-[0.04em] text-white outline-none transition-all duration-200 hover:bg-signal/90 active:scale-95">
+          ACTUALIZAR PLAN AHORA
+        </a>
+      </div>
+    </div>
+    </div>
   </main>
 </div>
 
@@ -269,6 +296,24 @@
     starter: 'Starter',
     business: 'Business',
     agencia: 'Agencia',
+  };
+  const DEMO_REPORT = {
+    domain: 'demo.zonguarn.com',
+    security_score: 47,
+    score_available: true,
+    findings_summary: { critical: 2, high: 4, medium: 3, low: 0, info: 1, total: 10 },
+    findings: [
+      { severity: 'critical', code: 'SSL_CERT_EXPIRED', title: 'El certificado TLS está expirado', module: 'ssl_tls' },
+      { severity: 'critical', code: 'PORT_DB_EXPOSED', title: 'Puerto de base de datos expuesto a internet', module: 'ports' },
+      { severity: 'high', code: 'HSTS_MISSING', title: 'Falta Strict-Transport-Security', module: 'security_headers' },
+      { severity: 'high', code: 'CSP_MISSING', title: 'No hay Content-Security-Policy', module: 'security_headers' },
+      { severity: 'high', code: 'XFO_MISSING', title: 'Falta X-Frame-Options', module: 'security_headers' },
+      { severity: 'high', code: 'TLS_WEAK_PROTOCOL', title: 'El servidor acepta un protocolo TLS débil', module: 'ssl_tls' },
+      { severity: 'medium', code: 'XCTO_MISSING', title: 'Falta X-Content-Type-Options', module: 'security_headers' },
+      { severity: 'medium', code: 'REFERRER_MISSING', title: 'Falta Referrer-Policy', module: 'security_headers' },
+      { severity: 'medium', code: 'PORT_ADMIN_OPEN', title: 'Panel de administración alcanzable', module: 'ports' },
+      { severity: 'info', code: 'SUB_INVENTORY', title: 'Subdominios adicionales enumerados', module: 'subdomains' },
+    ],
   };
 
   let currentUid = '';
@@ -389,57 +434,43 @@
     return 'text-emerald-600';
   }
 
+  function setAgenciaPreview(enabled) {
+    const workspace = document.getElementById('workspace');
+    const gate = document.getElementById('agencia-gate');
+    workspace.classList.toggle('is-gated', enabled);
+    gate.hidden = !enabled;
+  }
+
+  function showDemoMatrixIfNeeded() {
+    if (userPlan === 'agencia') return;
+    if (!lastDomain) {
+      renderResults(DEMO_REPORT, DEMO_REPORT.domain, { persist: false });
+    }
+  }
+
   function applyPlanUi() {
     badge.textContent = `Plan: ${PLAN_LABEL[userPlan] || userPlan}`;
 
     const isAgencia = userPlan === 'agencia';
-    const isBusinessPlus = meets('business');
-
-    rescanBtn.hidden = !isBusinessPlus;
-    rescanBtn.textContent = isAgencia
-      ? 'Re-escaneo manual'
-      : `Re-escaneo manual (${rescansLeft} disponible)`;
-
-    domainsCaption.textContent = isAgencia
-      ? 'Hasta 25 dominios en el canal MSP.'
-      : '1 dominio en este plan.';
-
     const reportesOn = document.getElementById('reportes-unlocked');
     const reportesOff = document.getElementById('reportes-locked');
     const apiOn = document.getElementById('api-unlocked');
     const apiOff = document.getElementById('api-locked');
 
-    if (isBusinessPlus) {
-      reportesOn.hidden = false;
-      reportesOff.hidden = true;
-    } else {
-      reportesOn.hidden = true;
-      fillLock(reportesOff, {
-        title: 'Función exclusiva de Business',
-        body: 'Starter solo muestra la matriz cruda de un dominio. Traduzca hallazgos a lenguaje de negocio y descargue el PDF ejecutivo con Business.',
-      });
-    }
+    reportesOn.hidden = false;
+    reportesOff.hidden = true;
+    apiOn.hidden = false;
+    apiOff.hidden = true;
+    rescanBtn.hidden = false;
+    rescanBtn.textContent = isAgencia
+      ? 'Re-escaneo manual'
+      : 'Re-escaneo manual (1 disponible)';
+    domainsCaption.textContent = 'Hasta 25 dominios en el canal MSP.';
+    addDomainBtn.disabled = false;
+    addDomainBtn.classList.remove('opacity-50', 'pointer-events-none');
+    domainsLocked.hidden = true;
 
-    if (isAgencia) {
-      apiOn.hidden = false;
-      apiOff.hidden = true;
-      addDomainBtn.disabled = false;
-      addDomainBtn.classList.remove('opacity-50', 'pointer-events-none');
-      domainsLocked.hidden = true;
-    } else {
-      apiOn.hidden = true;
-      fillLock(apiOff, {
-        title: 'Función exclusiva de Agencia',
-        body: isBusinessPlus
-          ? 'La API y el multi-tenant son del plan Agencia. Integre Zonguarn en el flujo de cada cliente MSP.'
-          : 'Starter no incluye API ni reportes IA. Actualice de plan para desbloquear el resto del panel.',
-      });
-      fillLock(domainsLocked, {
-        title: 'Función exclusiva de Agencia',
-        body: 'Este plan cubre un solo dominio. Para gestionar hasta 25 activos de clientes, actualice a Agencia.',
-      });
-      domainsLocked.hidden = true;
-    }
+    setAgenciaPreview(!isAgencia);
   }
 
   function showTab(tab) {
@@ -732,8 +763,8 @@
 
   function revealSignedInShell(user) {
     emailNode.textContent = (user && (user.email || user.displayName)) || '';
-    if (!userPlan) badge.textContent = 'Plan: —';
-    showScanView(lastDomain ? 'results' : 'empty');
+    applyPlanUi();
+    showDemoMatrixIfNeeded();
     showTab('resumen');
     app.classList.remove('hidden');
   }
@@ -773,6 +804,7 @@
     showTab('resumen');
     const stored = await fetchLatestScan(user.uid, data);
     if (stored) restoreScan(stored);
+    else if (userPlan !== 'agencia') showDemoMatrixIfNeeded();
     else {
       renderDomains();
       showScanView('empty');
