@@ -116,6 +116,24 @@ class TestApplyCheckoutCompleted(unittest.TestCase):
 
         self.assertEqual(store, {})
 
+    def test_asigna_plan_buscando_por_email(self):
+        store = {}
+        db = _FakeClient(store)
+        session = {
+            "id": "cs_mail",
+            "customer_email": "pago@empresa.com",
+            "mode": "subscription",
+            "subscription": "sub_biz",
+            "metadata": {"catalogId": "prod_VAH72CuOqvoCPh"},
+        }
+
+        with mock.patch.object(stripe_billing, "_init_firebase", return_value=db), \
+             mock.patch.object(stripe_billing, "_uid_from_email", return_value="uid-mail"):
+            stripe_billing.apply_checkout_session_completed(session)
+
+        self.assertEqual(store["users/uid-mail"]["plan"], "business")
+        self.assertEqual(store["users/uid-mail"]["email"], "pago@empresa.com")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

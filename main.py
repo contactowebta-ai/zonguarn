@@ -45,6 +45,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, AsyncIterator
 
+import firebase_admin
 import stripe
 from fastapi import FastAPI, HTTPException, Request, Response, status
 from fastapi.exceptions import RequestValidationError
@@ -60,6 +61,7 @@ from orchestrator import DomainScanReport, scan_domain_async
 from stripe_billing import (
     apply_stripe_event,
     create_checkout_session,
+    init_firebase_admin,
     verify_firebase_id_token,
 )
 
@@ -344,6 +346,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # miss no deben pagar dos llamadas al LLM. Se liga al event loop del lifespan.
     app.state.translation_cache_lock = asyncio.Lock()
     stripe.api_key = os.getenv("STRIPE_SECRET_KEY", "").strip() or None
+    try:
+        if not firebase_admin._apps:
+            init_firebase_admin()
+    except Exception as exc:
+        logger.warning("Firebase Admin no inicializado al arrancar: %s", exc)
     logger.info(
         "Zonguarn API %s lista (escaneos simultaneos: %s, timeout: %.0fs)",
         API_VERSION,
@@ -934,7 +941,12 @@ def _create_public_checkout_session(price_id: str, customer_email: str) -> dict[
         customer_email=customer_email,
         success_url=CHECKOUT_SUCCESS_URL,
         cancel_url=CHECKOUT_CANCEL_URL,
-        metadata={"customerEmail": customer_email, "catalogId": price_id},
+        metadata={
+            "customerEmail": customer_email,
+            "catalogId": price_id,
+            "productId": price_id if price_id.startswith("prod_") else "",
+            "priceId": resolved_price,
+        },
     )
     url = session.get("url") if isinstance(session, dict) else session.url
     if not url:

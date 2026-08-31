@@ -11,9 +11,13 @@ from __future__ import annotations
 import json
 import logging
 import os
+from pathlib import Path
 from typing import Any
 
+import firebase_admin
 import stripe
+from firebase_admin import auth as firebase_auth
+from firebase_admin import credentials, firestore
 
 logger = logging.getLogger("zonguarn.stripe")
 
@@ -38,45 +42,93 @@ def configure_stripe() -> str:
     return secret
 
 
-def _init_firebase() -> Any:
-    import firebase_admin
-    from firebase_admin import credentials, firestore
+def init_firebase_admin() -> Any:
+    """Inicializa Firebase Admin una sola vez (JSON en env o ADC)."""
+    if firebase_admin._apps:
+        return firestore.client()
 
-    if not firebase_admin._apps:
-        raw = os.getenv("FIREBASE_SERVICE_ACCOUNT_JSON", "").strip()
-        if raw:
-            firebase_admin.initialize_app(credentials.Certificate(json.loads(raw)))
-        else:
-            firebase_admin.initialize_app()
+    raw = os.getenv("FIREBASE_SERVICE_ACCOUNT_JSON", "").strip()
+    cred_path = os.getenv("GOOGLE_APPLICATION_CREDENTIALS", "").strip()
+    if raw:
+        firebase_admin.initialize_app(credentials.Certificate(json.loads(raw)))
+    elif cred_path and Path(cred_path).is_file():
+        firebase_admin.initialize_app(credentials.Certificate(cred_path))
+    else:
+        firebase_admin.initialize_app()
     return firestore.client()
+
+
+def _init_firebase() -> Any:
+    return init_firebase_admin()
+
+
+def _plan_from_price_id(price_id: str) -> str | None:
+    if not price_id.startswith("price_"):
+        return None
+    try:
+        configure_stripe()
+        price = stripe.Price.retrieve(price_id)
+        product = price.get("product") if isinstance(price, dict) else price.product
+        product_id = product if isinstance(product, str) else getattr(product, "id", "")
+        return PLAN_BY_PRODUCT.get(str(product_id))
+    except Exception as exc:
+        logger.info("No se pudo resolver el plan del price %s: %s", price_id, exc)
+        return None
 
 
 def _plan_from_session(session: dict[str, Any]) -> str | None:
     metadata = session.get("metadata") or {}
-    product_id = metadata.get("productId") or metadata.get("product_id")
-    if product_id in PLAN_BY_PRODUCT:
-        return PLAN_BY_PRODUCT[product_id]
+    candidates = [
+        metadata.get("productId"),
+        metadata.get("product_id"),
+        metadata.get("catalogId"),
+        metadata.get("priceId"),
+        metadata.get("price_id"),
+    ]
+    for value in candidates:
+        if not value:
+            continue
+        text = str(value)
+        if text in PLAN_BY_PRODUCT:
+            return PLAN_BY_PRODUCT[text]
+        plan = _plan_from_price_id(text)
+        if plan:
+            return plan
     return None
 
 
-def _resolve_uid(db: Any, session: dict[str, Any]) -> str | None:
-    metadata = session.get("metadata") or {}
-    uid = (
-        session.get("client_reference_id")
-        or metadata.get("firebaseUID")
-        or metadata.get("uid")
-    )
-    if uid:
-        return str(uid)
-
-    email = _customer_email(session)
+def _uid_from_email(email: str | None) -> str | None:
     if not email:
         return None
+    try:
+        return firebase_auth.get_user_by_email(email).uid
+    except Exception as exc:
+        logger.info("No hay usuario de Auth para %s: %s", email, exc)
+        return None
 
+
+def _uid_from_users_collection(db: Any, email: str | None) -> str | None:
+    if not email:
+        return None
     matches = db.collection("users").where("email", "==", email).limit(1).get()
     if not matches:
         return None
     return matches[0].id
+
+
+def _resolve_uid(db: Any, session: dict[str, Any]) -> str | None:
+    email = _customer_email(session)
+    uid = _uid_from_email(email) or _uid_from_users_collection(db, email)
+    if uid:
+        return str(uid)
+
+    metadata = session.get("metadata") or {}
+    fallback = (
+        session.get("client_reference_id")
+        or metadata.get("firebaseUID")
+        or metadata.get("uid")
+    )
+    return str(fallback) if fallback else None
 
 
 def _customer_email(session: dict[str, Any]) -> str | None:
@@ -118,6 +170,14 @@ def apply_checkout_session_completed(session: dict[str, Any]) -> None:
         return
 
     plan = _plan_from_session(session)
+    if not plan:
+        logger.warning(
+            "checkout.session.completed sin plan resoluble (session=%s catalog=%s)",
+            session.get("id"),
+            (session.get("metadata") or {}).get("catalogId"),
+        )
+        return
+
     now = firestore.SERVER_TIMESTAMP
     customer_ref = db.collection("customers").document(uid)
     customer_ref.set(
@@ -248,7 +308,5 @@ def create_checkout_session(
 
 
 def verify_firebase_id_token(token: str) -> dict[str, Any]:
-    from firebase_admin import auth as firebase_auth
-
-    _init_firebase()
+    init_firebase_admin()
     return firebase_auth.verify_id_token(token)

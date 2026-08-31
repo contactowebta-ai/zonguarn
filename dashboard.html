@@ -250,8 +250,8 @@
 </template>
 
 <script type="module">
-  import { ensureUserProfile, getFirebaseAuth, signOutCurrentUser } from './auth-client.js';
-  import { DEFAULT_PLAN, fetchUserPlan, planRank } from './permissions.js';
+  import { getDb, getFirebaseAuth, signOutCurrentUser } from './auth-client.js';
+  import { fetchUserAccess, planRank } from './permissions.js';
 
   let userPlan = 'starter';
 
@@ -404,9 +404,15 @@
       return;
     }
 
-    await ensureUserProfile(user);
-    userPlan = (await fetchUserPlan(user.uid)) || DEFAULT_PLAN;
-    emailNode.textContent = user.email || user.displayName || '';
+    getDb();
+    const profile = await fetchUserAccess(user);
+    if (!profile) {
+      window.location.replace('paquetes.html');
+      return;
+    }
+
+    userPlan = profile.plan || 'starter';
+    emailNode.textContent = user.email || profile.email || user.displayName || '';
     applyPlanUi();
     showTab('resumen');
     app.hidden = false;
