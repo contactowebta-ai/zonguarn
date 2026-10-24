@@ -65,7 +65,9 @@ export function getDb() {
   return firestoreInstance;
 }
 
-const DEFAULT_PLAN = "starter";
+// Toda cuenta nueva nace sin plan de pago. "starter" lo asigna únicamente el
+// webhook de Stripe tras confirmar el pago único; el cliente nunca lo escribe.
+const DEFAULT_PLAN = "free";
 
 export async function ensureUserProfile(user, extras = {}) {
   if (!user?.uid) return null;

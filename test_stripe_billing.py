@@ -9,9 +9,10 @@ import stripe_billing
 
 
 class _FakeSnapshot:
-    def __init__(self, data=None, exists=True):
+    def __init__(self, data=None, exists=True, doc_id=None):
         self._data = data or {}
         self.exists = exists
+        self.id = doc_id
 
     def to_dict(self):
         return dict(self._data)
@@ -37,21 +38,34 @@ class _FakeDocument:
 
 
 class _FakeCollection:
-    def __init__(self, store, prefix):
+    """Coleccion minima: `where(campo, "==", valor)` filtra los hijos directos."""
+
+    def __init__(self, store, prefix, filters=()):
         self.store = store
         self.prefix = prefix
+        self.filters = tuple(filters)
 
     def document(self, doc_id):
         return _FakeDocument(self.store, f"{self.prefix}/{doc_id}")
 
-    def where(self, *args, **kwargs):
-        return self
+    def where(self, field, op, value):
+        assert op == "=="
+        return _FakeCollection(self.store, self.prefix, self.filters + ((field, value),))
 
     def limit(self, _n):
         return self
 
     def get(self):
-        return []
+        if not self.filters:
+            return []
+        matches = []
+        for path, data in self.store.items():
+            parent, _, doc_id = path.rpartition("/")
+            if parent != self.prefix:
+                continue
+            if all(data.get(field) == value for field, value in self.filters):
+                matches.append(_FakeSnapshot(data, doc_id=doc_id))
+        return matches
 
 
 class _FakeClient:
@@ -108,8 +122,32 @@ class TestApplyCheckoutCompleted(unittest.TestCase):
         self.assertEqual(store["customers/uid-1"]["subscriptionStatus"], "active")
         self.assertEqual(store["customers/uid-1"]["email"], "pago@empresa.com")
         self.assertEqual(store["customers/uid-1/payments/cs_test"]["status"], "paid")
+        # El plan comprado queda en el pago: es la evidencia para conservar Starter.
+        self.assertEqual(store["customers/uid-1/payments/cs_test"]["plan"], "starter")
         self.assertEqual(store["users/uid-1"]["subscriptionStatus"], "active")
         self.assertEqual(store["users/uid-1"]["plan"], "starter")
+
+    def test_pago_unico_sube_de_free_a_starter(self):
+        # Alta nueva (free) que paga los $19: el webhook es quien asigna starter.
+        store = {"users/uid-free": {"plan": "free", "email": "nuevo@empresa.com"}}
+        db = _FakeClient(store)
+        session = {
+            "id": "cs_free",
+            "client_reference_id": "uid-free",
+            "customer_email": "nuevo@empresa.com",
+            "mode": "payment",
+            "payment_status": "paid",
+            "amount_total": 1900,
+            "currency": "usd",
+            "metadata": {"productId": "prod_VAH61vnYjVVezY"},
+        }
+
+        with mock.patch.object(stripe_billing, "_init_firebase", return_value=db):
+            stripe_billing.apply_checkout_session_completed(session)
+
+        self.assertEqual(store["users/uid-free"]["plan"], "starter")
+        self.assertEqual(store["users/uid-free"]["subscriptionStatus"], "active")
+        self.assertIn("paidAt", store["users/uid-free"])
 
     def test_suscripcion_business_sube_el_plan(self):
         store = {"users/uid-2": {"plan": "starter"}}
@@ -215,7 +253,9 @@ class TestSubscriptionEvents(unittest.TestCase):
         with mock.patch.object(stripe_billing, "_init_firebase", return_value=db):
             stripe_billing.apply_stripe_event(event)
 
-        self.assertEqual(store["users/uid-3"]["plan"], "starter")
+        # Sin pago Starter previo, perder la suscripcion devuelve a free: nunca
+        # se regala un plan de pago por cancelar otro.
+        self.assertEqual(store["users/uid-3"]["plan"], "free")
         self.assertEqual(store["users/uid-3"]["subscriptionStatus"], "canceled")
         self.assertEqual(
             store["customers/uid-3/subscriptions/sub_deleted"]["status"],
@@ -245,8 +285,59 @@ class TestSubscriptionEvents(unittest.TestCase):
         with mock.patch.object(stripe_billing, "_init_firebase", return_value=db):
             stripe_billing.apply_stripe_event(event)
 
-        self.assertEqual(store["users/uid-4"]["plan"], "starter")
+        self.assertEqual(store["users/uid-4"]["plan"], "free")
         self.assertEqual(store["users/uid-4"]["subscriptionStatus"], "past_due")
+
+    def test_cancelar_suscripcion_conserva_starter_si_se_pago(self):
+        # Compro Starter ($19), luego Business; al cancelar Business vuelve a
+        # Starter porque el pago unico esta registrado en customers/.../payments.
+        store = {
+            "users/uid-5": {"plan": "business"},
+            "customers/uid-5/payments/cs_starter": {"plan": "starter", "status": "paid"},
+        }
+        db = _FakeClient(store)
+        event = {
+            "type": "customer.subscription.deleted",
+            "data": {
+                "object": {
+                    "id": "sub_gone",
+                    "customer": "cus_5",
+                    "status": "canceled",
+                    "metadata": {"firebaseUID": "uid-5"},
+                    "items": {"data": []},
+                }
+            },
+        }
+
+        with mock.patch.object(stripe_billing, "_init_firebase", return_value=db):
+            stripe_billing.apply_stripe_event(event)
+
+        self.assertEqual(store["users/uid-5"]["plan"], "starter")
+        self.assertEqual(store["users/uid-5"]["subscriptionStatus"], "canceled")
+
+    def test_un_pago_starter_no_confirmado_no_cuenta(self):
+        store = {
+            "users/uid-6": {"plan": "business"},
+            "customers/uid-6/payments/cs_unpaid": {"plan": "starter", "status": "unpaid"},
+        }
+        db = _FakeClient(store)
+        event = {
+            "type": "customer.subscription.deleted",
+            "data": {
+                "object": {
+                    "id": "sub_gone",
+                    "customer": "cus_6",
+                    "status": "canceled",
+                    "metadata": {"firebaseUID": "uid-6"},
+                    "items": {"data": []},
+                }
+            },
+        }
+
+        with mock.patch.object(stripe_billing, "_init_firebase", return_value=db):
+            stripe_billing.apply_stripe_event(event)
+
+        self.assertEqual(store["users/uid-6"]["plan"], "free")
 
 
 class TestGetUserProfile(unittest.TestCase):

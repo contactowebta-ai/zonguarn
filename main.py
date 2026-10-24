@@ -63,6 +63,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from ai_translator import TranslationSource, translate_findings_to_business_async
 from core_types import Finding, Severity, normalize_domain
+from domain_registry import DomainQuotaExceeded, register_domain
 from orchestrator import DomainScanReport, scan_domain_async
 from pdf_generator import generate_executive_pdf
 from stripe_billing import (
@@ -241,6 +242,36 @@ class ScanRequest(BaseModel):
 
         _reject_non_public_target(hostname)
         return hostname
+
+
+class DomainCreateRequest(BaseModel):
+    """Alta de un dominio en monitoreo. Misma normalizacion que el escaneo."""
+
+    domain: str = Field(
+        ...,
+        description="Dominio a monitorear. Se normaliza igual que en /scan.",
+        examples=["ejemplo.com"],
+    )
+
+    @field_validator("domain")
+    @classmethod
+    def _normalizar_dominio(cls, raw: str) -> str:
+        try:
+            hostname, _ = normalize_domain(raw)
+        except ValueError as exc:
+            raise ValueError(str(exc)) from exc
+        _reject_non_public_target(hostname)
+        return hostname
+
+
+class DomainCreateResponse(BaseModel):
+    """Estado de la cuota tras el alta, para que la UI no tenga que recontar."""
+
+    domain: str
+    created: bool = Field(description="False si el dominio ya estaba registrado.")
+    count: int = Field(description="Dominios registrados tras la operacion.")
+    limit: int = Field(description="Maximo que admite el plan del usuario.")
+    plan: str
 
 
 class FindingTranslationRequest(BaseModel):
@@ -1123,7 +1154,7 @@ async def _authenticated_firebase_user(
     except HTTPException:
         raise
     except Exception as exc:
-        logger.info("Token de Firebase rechazado al generar PDF: %s", exc)
+        logger.info("Token de Firebase rechazado en %s: %s", request.url.path, exc)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Sesión inválida.",
@@ -1136,10 +1167,47 @@ async def _authenticated_firebase_user(
     return decoded
 
 
-async def _require_active_plan(request: Request) -> dict[str, Any]:
+PAID_PLANS = frozenset({"starter", "business", "agencia"})
+"""Planes que desbloquean la traducción IA y el PDF. "free" queda fuera."""
+
+SUBSCRIPTION_PLANS = frozenset({"business", "agencia"})
+"""Planes recurrentes: exigen una suscripción vigente en Stripe."""
+
+ACTIVE_SUBSCRIPTION_STATUSES = frozenset({"active", "trialing"})
+
+
+def _plan_grants_access(profile: dict[str, Any] | None) -> bool:
+    """Decide, solo con datos de Firestore, si el perfil tiene un plan de pago vigente.
+
+    - business/agencia: la suscripción debe estar activa o en prueba.
+    - starter: pago único. Lo asigna exclusivamente el webhook tras el cobro,
+      así que basta con que el perfil conserve la evidencia de ese pago
+      (`paidAt` o un `subscriptionStatus` activo). Un perfil con plan starter
+      sin esa evidencia (p. ej. un alta antigua) no obtiene acceso.
+    """
+    data = profile or {}
+    plan = str(data.get("plan") or "").strip().lower()
+    subscription_status = str(data.get("subscriptionStatus") or "").strip().lower()
+    if plan not in PAID_PLANS:
+        return False
+    if plan in SUBSCRIPTION_PLANS:
+        return subscription_status in ACTIVE_SUBSCRIPTION_STATUSES
+    return bool(data.get("paidAt")) or subscription_status in ACTIVE_SUBSCRIPTION_STATUSES
+
+
+async def _require_active_plan(
+    request: Request,
+    *,
+    action: str = "traducir hallazgos",
+) -> dict[str, Any]:
+    """Exige sesión de Firebase y un plan de pago vigente en Firestore.
+
+    Misma barrera para /translate y /report/pdf: 401 sin token, 503 si no se
+    pudo leer el perfil y 403 cuando el plan no otorga acceso.
+    """
     decoded = await _authenticated_firebase_user(
         request,
-        "Inicie sesión para traducir hallazgos.",
+        f"Inicie sesión para {action}.",
     )
     uid = str(decoded["uid"])
     try:
@@ -1156,17 +1224,19 @@ async def _require_active_plan(request: Request) -> dict[str, Any]:
             detail="No se pudo verificar el plan activo.",
         ) from exc
 
-    plan = str((profile or {}).get("plan") or "")
-    subscription_status = str((profile or {}).get("subscriptionStatus") or "")
-    if plan not in {"starter", "business", "agencia"} or subscription_status not in {
-        "active",
-        "trialing",
-    }:
+    if not _plan_grants_access(profile):
+        logger.info(
+            "Acceso denegado a %s para uid=%s (plan=%s, subscriptionStatus=%s)",
+            action,
+            uid,
+            (profile or {}).get("plan"),
+            (profile or {}).get("subscriptionStatus"),
+        )
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Se requiere un plan activo para traducir hallazgos.",
+            detail=f"Se requiere un plan activo (Starter, Business o Agencia) para {action}.",
         )
-    return profile
+    return profile or {}
 
 
 @app.post(
@@ -1177,12 +1247,17 @@ async def _require_active_plan(request: Request) -> dict[str, Any]:
         200: {"content": {"application/pdf": {}}},
         400: {"model": ErrorResponse, "description": "Reporte inválido."},
         401: {"model": ErrorResponse, "description": "Sin sesión de Firebase."},
-        503: {"model": ErrorResponse, "description": "Motor PDF no disponible."},
+        403: {"model": ErrorResponse, "description": "Plan no activo."},
+        503: {"model": ErrorResponse, "description": "Motor PDF o Firestore no disponibles."},
     },
 )
 async def report_pdf(request: Request, payload: PdfReportRequest) -> Response:
-    """Traduce hallazgos confirmados y genera el PDF sin ejecutar otro escaneo."""
-    await _authenticated_firebase_user(request)
+    """Traduce hallazgos confirmados y genera el PDF sin ejecutar otro escaneo.
+
+    Misma barrera que /translate: el PDF incluye la traducción IA, así que un
+    plan free no puede obtenerlo por esta vía indirecta.
+    """
+    await _require_active_plan(request, action="generar el reporte PDF")
     translations = await _translate_payload(request, payload)
     report_data = {
         "domain": payload.domain,
@@ -1282,6 +1357,84 @@ async def users_me(request: Request) -> dict[str, Any]:
         )
 
     return public_user_payload(uid, data, decoded.get("email"))
+
+
+@app.post(
+    f"{API_PREFIX}/domains",
+    summary="Da de alta un dominio en monitoreo respetando la cuota del plan",
+    response_model=DomainCreateResponse,
+    responses={
+        200: {"description": "El dominio ya estaba registrado; no consume cuota."},
+        201: {"description": "Dominio registrado."},
+        400: {"model": ErrorResponse, "description": "Dominio inválido o no público."},
+        401: {"model": ErrorResponse, "description": "Sin sesión de Firebase."},
+        403: {"model": ErrorResponse, "description": "Cuota de dominios del plan agotada."},
+        503: {"model": ErrorResponse, "description": "Firestore no disponible."},
+    },
+)
+async def create_domain(
+    request: Request, payload: DomainCreateRequest, response: Response
+) -> dict[str, Any]:
+    """Unica via de creacion de `users/{uid}/domains/{domain}`.
+
+    Las reglas de Firestore niegan `create` al cliente, asi que la cuota
+    (1 dominio para free/starter/business, 25 para agencia) solo puede
+    sortearse pasando por aqui, donde se cuenta con el Admin SDK dentro de
+    una transaccion. No exige plan de pago: un usuario free tiene derecho a
+    su unico dominio.
+    """
+    decoded = await _authenticated_firebase_user(
+        request, "Inicie sesión para añadir dominios."
+    )
+    uid = str(decoded["uid"])
+
+    try:
+        profile = await asyncio.to_thread(get_user_profile, uid)
+    except Exception as exc:
+        logger.error("domains: no se pudo leer el plan uid=%s: %s", uid, exc, exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="No se pudo verificar el plan.",
+        ) from exc
+
+    plan = str((profile or {}).get("plan") or "")
+
+    try:
+        result = await asyncio.to_thread(register_domain, uid, payload.domain, plan)
+    except DomainQuotaExceeded as exc:
+        logger.info(
+            "domains: cuota agotada uid=%s plan=%s (%d/%d) dominio=%s",
+            uid,
+            exc.plan,
+            exc.count,
+            exc.limit,
+            payload.domain,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(exc),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+        ) from exc
+    except Exception as exc:
+        logger.error(
+            "domains: Firestore falló al registrar %s para uid=%s: %s",
+            payload.domain,
+            uid,
+            exc,
+            exc_info=True,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="No se pudo registrar el dominio. Intente de nuevo.",
+        ) from exc
+
+    response.status_code = (
+        status.HTTP_201_CREATED if result.created else status.HTTP_200_OK
+    )
+    return result.to_dict()
 
 
 @app.post(

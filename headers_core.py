@@ -1014,8 +1014,13 @@ class _PublicOnlyNetworkBackend:
                 f"El dominio {host} resolvió a una dirección no pública"
             )
 
-        # httpcore mantiene `host` en la capa TLS para SNI/certificado; solo la
-        # apertura TCP usa esta IP fijada, eliminando la segunda resolución.
+        # Solo la apertura TCP usa la IP fijada. El hostname original sigue
+        # viajando en dos sitios que httpcore resuelve aparte de este backend:
+        #   - el header `Host`, que httpx construye a partir de la URL;
+        #   - el SNI, que httpcore toma de `request.extensions["sni_hostname"]`
+        #     (lo fija `_fetch`) o, en su defecto, del host del origen.
+        # Sin ambos, Cloudflare y la mayoría de CDNs responden 403/421 o
+        # devuelven el certificado por defecto, y el diagnóstico sería falso.
         return self._backend.connect_tcp(
             host=next(iter(resolved_ips)),
             port=port,
@@ -1127,7 +1132,14 @@ def _fetch(
             if transport is None:
                 _validate_public_url_target(current_url)
 
-            with client.stream("GET", current_url, timeout=timeout) as response:
+            # SNI explícito con el hostname de *este* salto. La conexión TCP va
+            # a la IP validada, pero el TLS debe negociarse a nombre del dominio
+            # o un CDN multi-tenant entregaría el certificado equivocado.
+            request_extensions = {"sni_hostname": httpx.URL(current_url).host}
+
+            with client.stream(
+                "GET", current_url, timeout=timeout, extensions=request_extensions
+            ) as response:
                 next_request = response.next_request if follow_redirects else None
                 if response.has_redirect_location and next_request is not None:
                     redirect_chain.append(str(response.url))

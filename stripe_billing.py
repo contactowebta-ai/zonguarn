@@ -28,10 +28,17 @@ PLAN_BY_PRODUCT = {
 }
 
 PLAN_RANK = {
+    "free": 0,
     "starter": 1,
     "business": 2,
     "agencia": 3,
 }
+
+FREE_PLAN = "free"
+"""Plan de toda cuenta sin pago confirmado. No desbloquea IA ni PDF."""
+
+ONE_TIME_PLAN = "starter"
+"""Plan de pago único: una vez pagado no caduca con ninguna suscripción."""
 
 ACTIVE_SUBSCRIPTION_STATUSES = frozenset({"active", "trialing"})
 
@@ -222,6 +229,9 @@ def apply_checkout_session_completed(session: dict[str, Any]) -> None:
         customer_ref.collection("payments").document(str(session.get("id") or "unknown")).set(
             {
                 "status": session.get("payment_status") or "paid",
+                # Se guarda el plan comprado: es la evidencia que permite
+                # conservar Starter si más tarde se cancela una suscripción.
+                "plan": plan,
                 "amountTotal": session.get("amount_total"),
                 "currency": session.get("currency"),
                 "email": email,
@@ -288,6 +298,32 @@ def _plan_from_subscription(subscription: dict[str, Any]) -> str | None:
     return _plan_from_price_id(price_id) if price_id else None
 
 
+def _has_paid_one_time_plan(customer_ref: Any) -> bool:
+    """True si el cliente tiene registrado un pago único Starter confirmado."""
+    try:
+        matches = (
+            customer_ref.collection("payments")
+            .where("plan", "==", ONE_TIME_PLAN)
+            .where("status", "==", "paid")
+            .limit(1)
+            .get()
+        )
+    except Exception as exc:
+        # Ante la duda no se regala acceso: se degrada a free y se registra.
+        logger.warning(
+            "No se pudo comprobar pagos Starter de %s: %s",
+            getattr(customer_ref, "id", "?"),
+            exc,
+        )
+        return False
+    return bool(matches)
+
+
+def _fallback_plan_after_revocation(customer_ref: Any) -> str:
+    """Plan al perder una suscripción: Starter solo si se pagó; si no, free."""
+    return ONE_TIME_PLAN if _has_paid_one_time_plan(customer_ref) else FREE_PLAN
+
+
 def apply_subscription_changed(
     subscription: dict[str, Any], *, deleted: bool = False
 ) -> None:
@@ -344,7 +380,7 @@ def apply_subscription_changed(
     if grants_access and plan:
         user_update["plan"] = plan
     elif not grants_access:
-        user_update["plan"] = "starter"
+        user_update["plan"] = _fallback_plan_after_revocation(customer_ref)
     db.collection("users").document(uid).set(user_update, merge=True)
 
 

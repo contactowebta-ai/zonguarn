@@ -9,12 +9,31 @@ import { collection, doc, getDoc, getDocs, limit, query, where } from "https://w
 import { getDb } from "./auth-client.js";
 
 export const PLAN_RANK = Object.freeze({
+  free: 0,
   starter: 1,
   business: 2,
   agencia: 3,
 });
 
-export const DEFAULT_PLAN = "starter";
+// Plan de las cuentas recién registradas y de cualquier perfil sin plan.
+// "starter" (pago único) ya desbloquea traducción IA y PDF.
+export const DEFAULT_PLAN = "free";
+
+/**
+ * Dominios que cada plan puede mantener en monitoreo (users/{uid}/domains).
+ * Debe coincidir con la oferta comercial de precios.html / paquetes.html.
+ */
+export const PLAN_DOMAIN_LIMIT = Object.freeze({
+  free: 1,
+  starter: 1,
+  business: 1,
+  agencia: 25,
+});
+
+export function domainLimitFor(plan) {
+  const limit = PLAN_DOMAIN_LIMIT[plan];
+  return Number.isInteger(limit) ? limit : PLAN_DOMAIN_LIMIT[DEFAULT_PLAN];
+}
 
 export function planRank(plan) {
   return PLAN_RANK[plan] || 0;

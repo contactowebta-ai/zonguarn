@@ -63,7 +63,7 @@
     <nav class="flex gap-1 overflow-x-auto px-3 pb-3 lg:block lg:space-y-1 lg:px-3 lg:pb-6" aria-label="Panel">
       <button type="button" class="nav-item whitespace-nowrap rounded-xl px-3 py-2.5 text-left text-[13px] font-medium text-slate-500 outline-none transition-all duration-200 hover:bg-slate-50 hover:text-slate-900 active:scale-95" data-tab="resumen" aria-current="page">Resumen</button>
       <button type="button" class="nav-item whitespace-nowrap rounded-xl px-3 py-2.5 text-left text-[13px] font-medium text-slate-500 outline-none transition-all duration-200 hover:bg-slate-50 hover:text-slate-900 active:scale-95" data-tab="dominios">Mis Dominios</button>
-      <button type="button" class="nav-item whitespace-nowrap rounded-xl px-3 py-2.5 text-left text-[13px] font-medium text-slate-500 outline-none transition-all duration-200 hover:bg-slate-50 hover:text-slate-900 active:scale-95" data-tab="reportes" data-plan-requerido="business">Reportes IA</button>
+      <button type="button" class="nav-item whitespace-nowrap rounded-xl px-3 py-2.5 text-left text-[13px] font-medium text-slate-500 outline-none transition-all duration-200 hover:bg-slate-50 hover:text-slate-900 active:scale-95" data-tab="reportes" data-plan-requerido="starter">Reportes IA</button>
       <button type="button" class="nav-item whitespace-nowrap rounded-xl px-3 py-2.5 text-left text-[13px] font-medium text-slate-500 outline-none transition-all duration-200 hover:bg-slate-50 hover:text-slate-900 active:scale-95" data-tab="api" data-plan-requerido="agencia">API / Integraciones</button>
     </nav>
 
@@ -175,15 +175,29 @@
             <h2 class="text-[20px] font-bold tracking-[-0.03em] text-slate-900">Mis dominios</h2>
             <p id="domains-caption" class="mt-1 text-[14px] text-slate-500">Aún no hay dominios en monitoreo.</p>
           </div>
-          <button type="button" id="add-domain-btn" data-plan-requerido="agencia" data-plan-accion="disable"
-            class="rounded-xl border border-slate-900 px-4 py-2.5 text-[13px] font-semibold text-slate-900 outline-none transition-all duration-200 hover:bg-slate-900 hover:text-white active:scale-95">
-            Añadir dominio
-          </button>
+          <div class="flex items-center gap-3">
+            <span id="domains-quota" class="rounded-full border border-slate-200 bg-white px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.14em] text-slate-500 shadow-sm">0 / 1</span>
+            <button type="button" id="add-domain-btn"
+              class="rounded-xl border border-slate-900 px-4 py-2.5 text-[13px] font-semibold text-slate-900 outline-none transition-all duration-200 hover:bg-slate-900 hover:text-white active:scale-95 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent disabled:hover:text-slate-900">
+              Añadir dominio
+            </button>
+          </div>
         </div>
+
+        <div id="domains-quota-note" hidden class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-5 py-4">
+          <p class="text-[13px] text-amber-900">
+            <span id="domains-quota-text">Has alcanzado el límite de dominios de tu plan.</span>
+          </p>
+          <a id="domains-upgrade-link" href="paquetes.html"
+            class="rounded-xl bg-slate-900 px-4 py-2 text-[13px] font-semibold text-white outline-none transition-all duration-200 hover:bg-slate-800 active:scale-95">
+            Ampliar plan
+          </a>
+        </div>
+
         <ul id="domain-list" class="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white shadow-sm"></ul>
       </section>
 
-      <section id="panel-reportes" class="panel" data-panel="reportes" data-plan-requerido="business" hidden>
+      <section id="panel-reportes" class="panel" data-panel="reportes" data-plan-requerido="starter" hidden>
         <div id="reportes-unlocked" class="space-y-6">
           <div>
             <h2 class="text-[20px] font-bold tracking-[-0.03em] text-slate-900">Reportes IA</h2>
@@ -195,7 +209,7 @@
             <p class="mt-2 max-w-lg text-[14px] leading-relaxed text-slate-500">
               Incluye impacto de negocio, pasos de remediación y el Security Score. No altera los hallazgos del motor.
             </p>
-            <button type="button" id="download-pdf" data-plan-requerido="business"
+            <button type="button" id="download-pdf" data-plan-requerido="starter"
               class="mt-6 rounded-xl bg-signal px-5 py-3 text-[14px] font-semibold text-white outline-none transition-all duration-200 hover:bg-signal/90 active:scale-95">
               Descargar PDF
             </button>
@@ -222,12 +236,28 @@
 </div>
 
 <script type="module">
-  import { doc, getDoc, setDoc, serverTimestamp } from 'https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js';
+  import {
+    collection,
+    doc,
+    getDoc,
+    getDocs,
+    increment,
+    limit,
+    orderBy,
+    query,
+    serverTimestamp,
+    setDoc,
+  } from 'https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js';
   import { getDb, getFirebaseAuth, signOutCurrentUser } from './auth-client.js';
-  import { applyPlanGates, initPlanAccess } from './permissions.js';
+  import { applyPlanGates, domainLimitFor, initPlanAccess } from './permissions.js';
 
   const SCAN_ENDPOINT = '/api/v1/scan';
+  const DOMAINS_ENDPOINT = '/api/v1/domains';
   const SCAN_COLLECTION = 'escaneos';
+  // Escaneo hecho en la landing antes de registrarse/pagar. index.html lo deja
+  // en sessionStorage al pulsar "Desbloquear"; aquí se consume una sola vez.
+  const PENDING_SCAN_KEY = 'zonguarn.pendingScan';
+  const PENDING_SCAN_MAX_AGE_MS = 24 * 60 * 60 * 1000;
   const REQUEST_TIMEOUT_MS = 95_000;
   const LABEL = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/;
   const SEVERITY_CHIP = {
@@ -245,17 +275,22 @@
     info: 'INFO',
   };
   const PLAN_LABEL = {
+    free: 'Free',
     starter: 'Starter',
     business: 'Business',
     agencia: 'Agencia',
   };
+  const DEFAULT_PLAN = 'free';
 
   let currentUid = '';
   let userPlan = '';
   let lastDomain = '';
   let lastScore = '—';
   let lastReport = null;
-  let trackedDomains = [];
+  /* Espejo de solo lectura de users/{uid}/domains, ordenado por último escaneo
+     descendente. Firestore es la fuente de verdad: se rellena en la carga y se
+     actualiza tras cada escritura confirmada, nunca antes. */
+  let domainCache = [];
 
   const app = document.getElementById('app');
   const emailNode = document.getElementById('session-email');
@@ -265,6 +300,10 @@
   const rescanBtn = document.getElementById('rescan-btn');
   const addDomainBtn = document.getElementById('add-domain-btn');
   const domainsCaption = document.getElementById('domains-caption');
+  const domainsQuota = document.getElementById('domains-quota');
+  const domainsQuotaNote = document.getElementById('domains-quota-note');
+  const domainsQuotaText = document.getElementById('domains-quota-text');
+  const domainsUpgradeLink = document.getElementById('domains-upgrade-link');
   const domainList = document.getElementById('domain-list');
   const form = document.getElementById('scan-form');
   const input = document.getElementById('domain');
@@ -302,19 +341,211 @@
     };
   }
 
+  /* ─── Dominios y cuota ──────────────────────────────────────────────────
+     Estructura en Firestore:
+       users/{uid}/domains/{domainId}            resumen del dominio
+       users/{uid}/domains/{domainId}/scans/{id} cada escaneo completo
+     domainId es el propio dominio normalizado: es único por usuario, legible
+     en la consola y evita una consulta extra para encontrarlo. */
+
+  function domainsCollection(uid) {
+    return collection(getDb(), 'users', uid, 'domains');
+  }
+
+  function domainDocRef(uid, domain) {
+    return doc(getDb(), 'users', uid, 'domains', domain);
+  }
+
+  function scansCollection(uid, domain) {
+    return collection(getDb(), 'users', uid, 'domains', domain, 'scans');
+  }
+
+  function domainLimit() {
+    return domainLimitFor(userPlan);
+  }
+
+  function isTracked(domain) {
+    return domainCache.some((item) => item.id === domain);
+  }
+
+  function quotaReached() {
+    return domainCache.length >= domainLimit();
+  }
+
+  /* Un dominio ya monitoreado siempre se puede re-escanear; la cuota solo
+     frena la incorporación de dominios nuevos. */
+  function canTrack(domain) {
+    return isTracked(domain) || !quotaReached();
+  }
+
+  function quotaMessage() {
+    const max = domainLimit();
+    if (userPlan === 'agencia') {
+      return `Has alcanzado el máximo de ${max} dominios de tu plan Agencia.`;
+    }
+    const current = domainCache[0] ? domainCache[0].id : '';
+    return current
+      ? `Tu plan permite monitorear 1 dominio (${current}). Actualiza a Agencia para añadir hasta 25.`
+      : 'Tu plan permite monitorear 1 dominio. Actualiza a Agencia para añadir hasta 25.';
+  }
+
+  function toDate(value) {
+    if (!value) return null;
+    if (typeof value.toDate === 'function') return value.toDate();
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? null : date;
+  }
+
+  function sortDomainCache() {
+    domainCache.sort((a, b) => {
+      const ta = toDate(a.lastScanAt)?.getTime() || 0;
+      const tb = toDate(b.lastScanAt)?.getTime() || 0;
+      return tb - ta;
+    });
+  }
+
+  async function loadDomains(uid) {
+    if (!uid) {
+      domainCache = [];
+      return;
+    }
+    const snap = await getDocs(query(domainsCollection(uid), orderBy('lastScanAt', 'desc')));
+    domainCache = snap.docs.map((item) => ({ id: item.id, ...item.data() }));
+  }
+
+  function upsertDomainCache(entry) {
+    const index = domainCache.findIndex((item) => item.id === entry.id);
+    if (index >= 0) domainCache[index] = { ...domainCache[index], ...entry };
+    else domainCache.push(entry);
+    sortDomainCache();
+  }
+
+  /* ─── Alta de dominios vía API ──────────────────────────────────────────
+     Las reglas de Firestore niegan `create` en users/{uid}/domains: la única
+     forma de registrar un dominio es POST /api/v1/domains, que cuenta con el
+     Admin SDK y aplica la cuota del plan. El cliente conserva su comprobación
+     local solo como UX (evita un viaje cuando ya sabe que está al límite);
+     la decisión la toma el servidor. */
+  class DomainQuotaError extends Error {
+    constructor(message, status, payload) {
+      super(message);
+      this.name = 'DomainQuotaError';
+      this.status = status;
+      this.payload = payload;
+    }
+  }
+
+  async function registerDomain(domain) {
+    const user = getFirebaseAuth().currentUser;
+    if (!user) throw new Error('Sesión no disponible. Vuelva a iniciar sesión.');
+    const idToken = await user.getIdToken();
+    const response = await fetch(DOMAINS_ENDPOINT, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({ domain }),
+    });
+    const payload = await response.json().catch(() => null);
+    if (!response.ok) {
+      const detail = (payload && payload.detail) || `El servidor respondió ${response.status}.`;
+      if (response.status === 403) throw new DomainQuotaError(detail, 403, payload);
+      const error = new Error(detail);
+      error.status = response.status;
+      error.payload = payload;
+      throw error;
+    }
+    return payload;
+  }
+
+  /* Garantiza que el dominio exista en Firestore antes de escribir en él.
+     Si ya está en caché no hay viaje; si no, se da de alta y se refleja. */
+  async function ensureDomainRegistered(domain) {
+    if (!domain || isTracked(domain)) return null;
+    const result = await registerDomain(domain);
+    if (!isTracked(domain)) {
+      upsertDomainCache({
+        id: domain,
+        domain,
+        scanCount: 0,
+        lastScore: null,
+        lastScoreAvailable: null,
+        lastFindingsSummary: {},
+        lastScanAt: new Date(),
+        createdAt: new Date(),
+      });
+      renderDomains();
+    }
+    return result;
+  }
+
+  /* Historial: un documento inmutable por escaneo y un resumen por dominio.
+     El resumen se actualiza con merge sobre el documento que creó la API:
+     sin ese documento el `update` sería un `create` y las reglas lo negarían. */
+  async function persistDomainHistory(uid, payload, report) {
+    const domain = payload.domain;
+    if (!domain) return;
+
+    await ensureDomainRegistered(domain);
+
+    const scanRef = report.scan_id
+      ? doc(scansCollection(uid, domain), String(report.scan_id))
+      : doc(scansCollection(uid, domain));
+    await setDoc(scanRef, payload);
+
+    const summary = {
+      domain,
+      lastScanId: scanRef.id,
+      lastScore: payload.security_score,
+      lastScoreAvailable: payload.score_available,
+      lastMaxSeverity: payload.max_severity,
+      lastFindingsSummary: payload.findings_summary,
+      lastScanAt: serverTimestamp(),
+      scanCount: increment(1),
+      updatedAt: serverTimestamp(),
+    };
+    await setDoc(domainDocRef(uid, domain), summary, { merge: true });
+
+    const previous = domainCache.find((item) => item.id === domain);
+    upsertDomainCache({
+      ...summary,
+      id: domain,
+      lastScanAt: new Date(),
+      scanCount: ((previous && previous.scanCount) || 0) + 1,
+    });
+    renderDomains();
+  }
+
   async function persistScan(uid, report) {
     if (!uid || !report) return;
     const payload = reportForStorage(report, uid);
-    try {
-      await setDoc(scanDocRef(uid), payload);
-    } catch (error) {
-      console.error('Error al guardar el escaneo:', error);
-    }
-    try {
-      await setDoc(doc(getDb(), 'users', uid), { lastScan: payload }, { merge: true });
-    } catch (error) {
-      console.error('Error al guardar el escaneo:', error);
-    }
+    const results = await Promise.allSettled([
+      setDoc(scanDocRef(uid), payload),
+      setDoc(doc(getDb(), 'users', uid), { lastScan: payload }, { merge: true }),
+      persistDomainHistory(uid, payload, report),
+    ]);
+    results.forEach((result, index) => {
+      if (result.status !== 'rejected') return;
+      const target = ['escaneos', 'users.lastScan', 'domains/scans'][index];
+      console.error(`Error al guardar el escaneo (${target}):`, result.reason);
+      // Un rechazo de cuota del servidor sí merece aviso: el escaneo se ve en
+      // pantalla pero no quedará en "Mis dominios".
+      if (result.reason instanceof DomainQuotaError) {
+        showDomainError(result.reason.message);
+      }
+    });
+  }
+
+  /* Último escaneo registrado de un dominio concreto, desde su historial. */
+  async function fetchLatestDomainScan(uid, domain) {
+    const snap = await getDocs(
+      query(scansCollection(uid, domain), orderBy('scanned_at', 'desc'), limit(1)),
+    );
+    if (snap.empty) return null;
+    const data = snap.docs[0].data();
+    return storedReportLooksValid(data) ? data : null;
   }
 
   async function fetchLatestScan(uid, userData) {
@@ -337,6 +568,39 @@
     const domain = String(report.domain || '').trim();
     if (domain) input.value = domain;
     renderResults(report, domain, { persist: false });
+  }
+
+  /* Lee y borra el escaneo que la landing dejó pendiente. Devuelve null si no
+     hay nada, si está corrupto o si es demasiado viejo para seguir siendo
+     representativo. Se borra siempre: es un pase de un solo uso. */
+  function consumePendingScan() {
+    let raw = null;
+    try {
+      raw = sessionStorage.getItem(PENDING_SCAN_KEY);
+      if (raw !== null) sessionStorage.removeItem(PENDING_SCAN_KEY);
+    } catch {
+      return null;
+    }
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(raw);
+      const report = parsed && parsed.report;
+      const savedAt = Number(parsed && parsed.savedAt) || 0;
+      if (!storedReportLooksValid(report)) return null;
+      if (savedAt && Date.now() - savedAt > PENDING_SCAN_MAX_AGE_MS) return null;
+      return report;
+    } catch (error) {
+      console.error('Escaneo pendiente ilegible:', error);
+      return null;
+    }
+  }
+
+  /* Pinta el escaneo pendiente y lo persiste en Firestore, de modo que el
+     usuario no tenga que repetir el escaneo que hizo antes de registrarse. */
+  function adoptPendingScan(report) {
+    const domain = String(report.domain || '').trim();
+    if (domain) input.value = domain;
+    renderResults(report, domain, { persist: true });
   }
 
   function gravityClass(count) {
@@ -395,42 +659,115 @@
     input.removeAttribute('aria-invalid');
   }
 
+  const RELATIVE_TIME = new Intl.RelativeTimeFormat('es', { numeric: 'auto' });
+  const ABSOLUTE_DATE = new Intl.DateTimeFormat('es', { dateStyle: 'medium', timeStyle: 'short' });
+
+  function describeWhen(value) {
+    const date = toDate(value);
+    if (!date) return 'Sin escaneos registrados';
+    const minutes = Math.round((date.getTime() - Date.now()) / 60_000);
+    if (Math.abs(minutes) < 1) return 'Último escaneo · ahora mismo';
+    if (Math.abs(minutes) < 60) return `Último escaneo · ${RELATIVE_TIME.format(minutes, 'minute')}`;
+    const hours = Math.round(minutes / 60);
+    if (Math.abs(hours) < 24) return `Último escaneo · ${RELATIVE_TIME.format(hours, 'hour')}`;
+    const days = Math.round(hours / 24);
+    if (Math.abs(days) < 7) return `Último escaneo · ${RELATIVE_TIME.format(days, 'day')}`;
+    return `Último escaneo · ${ABSOLUTE_DATE.format(date)}`;
+  }
+
+  function domainScoreLabel(item) {
+    if (item.lastScoreAvailable === false) return 'N/D';
+    if (item.lastScore === null || item.lastScore === undefined) return '—';
+    return String(item.lastScore);
+  }
+
+  /* La cuota se refleja en tres sitios a la vez para que no haya ambigüedad:
+     el contador, el botón de añadir y la nota con la llamada a ampliar. */
+  function applyQuotaUi() {
+    const used = domainCache.length;
+    const max = domainLimit();
+    const full = used >= max;
+
+    domainsQuota.textContent = `${used} / ${max}`;
+    domainsQuota.classList.toggle('border-amber-300', full);
+    domainsQuota.classList.toggle('text-amber-700', full);
+    domainsQuota.classList.toggle('text-slate-500', !full);
+
+    domainsCaption.textContent = used
+      ? `${used} de ${max} ${max === 1 ? 'dominio' : 'dominios'} en monitoreo · Plan ${PLAN_LABEL[userPlan] || PLAN_LABEL[DEFAULT_PLAN]}.`
+      : `Hasta ${max} ${max === 1 ? 'dominio' : 'dominios'} con tu plan ${PLAN_LABEL[userPlan] || PLAN_LABEL[DEFAULT_PLAN]}.`;
+
+    addDomainBtn.disabled = full;
+    addDomainBtn.setAttribute('aria-disabled', String(full));
+    addDomainBtn.title = full ? quotaMessage() : '';
+
+    domainsQuotaNote.hidden = !full;
+    if (full) {
+      domainsQuotaText.textContent = quotaMessage();
+      // Agencia ya está en el tope del catálogo: no hay a qué ampliar.
+      domainsUpgradeLink.hidden = userPlan === 'agencia';
+    }
+  }
+
   function renderDomains() {
+    applyQuotaUi();
     domainList.replaceChildren();
-    if (!trackedDomains.length) {
+    if (!domainCache.length) {
       const empty = document.createElement('li');
       empty.className = 'px-5 py-8 text-center text-[14px] text-slate-500';
       empty.textContent = 'Todavía no hay dominios. Lance un escaneo para registrar el primero.';
       domainList.appendChild(empty);
       return;
     }
-    trackedDomains.forEach((item) => {
+    domainCache.forEach((item) => {
       const row = document.createElement('li');
-      row.className = 'flex items-center justify-between gap-4 px-5 py-4 transition-colors hover:bg-slate-50';
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'flex w-full items-center justify-between gap-4 px-5 py-4 text-left outline-none transition-colors hover:bg-slate-50 focus-visible:bg-slate-50';
+      button.setAttribute('aria-label', `Ver último escaneo de ${item.id}`);
+      if (item.id === lastDomain) button.setAttribute('aria-current', 'true');
+
       const left = document.createElement('div');
       const name = document.createElement('p');
       name.className = 'text-[14px] font-semibold tracking-[-0.02em] text-slate-900';
-      name.textContent = item.domain;
+      name.textContent = item.id;
       const meta = document.createElement('p');
       meta.className = 'mt-1 font-mono text-[10px] uppercase tracking-[0.14em] text-slate-400';
-      meta.textContent = item.when;
+      const scans = Number(item.scanCount) || 0;
+      meta.textContent = `${describeWhen(item.lastScanAt)} · ${scans} ${scans === 1 ? 'escaneo' : 'escaneos'}`;
       left.append(name, meta);
+
       const score = document.createElement('span');
-      score.className = 'font-mono text-[12px] text-slate-500';
-      score.textContent = String(item.score);
-      row.append(left, score);
+      const scoreText = domainScoreLabel(item);
+      const critical = Number((item.lastFindingsSummary || {}).critical) || 0;
+      score.className = `font-mono text-[12px] font-semibold ${scoreClass(scoreText, critical)}`;
+      score.textContent = scoreText;
+
+      button.append(left, score);
+      button.addEventListener('click', () => showDomainScan(item.id));
+      row.appendChild(button);
       domainList.appendChild(row);
     });
   }
 
-  function rememberDomain(domain, score) {
-    const entry = { domain, score, when: 'Último escaneo · ahora' };
-    const exists = trackedDomains.findIndex((item) => item.domain === domain);
-    if (exists >= 0) {
-      trackedDomains[exists] = entry;
+  async function showDomainScan(domain) {
+    if (!currentUid) return;
+    if (domain === lastDomain && lastReport) {
+      showTab('resumen');
       return;
     }
-    trackedDomains.unshift(entry);
+    try {
+      const report = await fetchLatestDomainScan(currentUid, domain);
+      if (!report) {
+        showDomainError(`No hay escaneos registrados para ${domain}.`);
+        return;
+      }
+      restoreScan(report);
+      showTab('resumen');
+    } catch (error) {
+      console.error('No se pudo cargar el historial del dominio:', error);
+      showDomainError('No se pudo cargar el historial de ese dominio.');
+    }
   }
 
   function severityCell(severity) {
@@ -500,7 +837,6 @@
       });
     }
 
-    rememberDomain(lastDomain, lastScore);
     renderDomains();
     showScanView('results');
     if (persist) persistScan(currentUid, report);
@@ -547,20 +883,36 @@
     }
   }
 
-  form.addEventListener('submit', (event) => {
+  form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const domain = normalizeDomain(input.value);
     if (!domain) {
       showDomainError('Indique un dominio válido, por ejemplo empresa.com');
       return;
     }
-    if (
-      userPlan !== 'agencia'
-      && trackedDomains.length >= 1
-      && trackedDomains[0].domain !== domain
-    ) {
-      showDomainError('Tu plan permite monitorear un dominio. Actualiza a Agencia para añadir otro.');
+    // Atajo local: si la caché ya dice que no cabe, no hace falta preguntar.
+    if (!canTrack(domain)) {
+      showDomainError(quotaMessage());
       return;
+    }
+    // El alta se confirma en el servidor ANTES de gastar un escaneo: si la
+    // cuota está agotada el usuario lo sabe en milisegundos, no tras un minuto.
+    if (!isTracked(domain)) {
+      clearDomainError();
+      scanBtn.disabled = true;
+      try {
+        await ensureDomainRegistered(domain);
+      } catch (error) {
+        console.error('No se pudo registrar el dominio:', error);
+        showDomainError(error.message || 'No se pudo registrar el dominio.');
+        if (error instanceof DomainQuotaError) {
+          // La caché iba por detrás del servidor: resincronizar la cuota.
+          loadDomains(currentUid).then(renderDomains).catch(() => {});
+        }
+        return;
+      } finally {
+        scanBtn.disabled = false;
+      }
     }
     runScan(domain);
   });
@@ -570,6 +922,16 @@
   });
 
   addDomainBtn.addEventListener('click', () => {
+    if (quotaReached()) {
+      // El botón ya está deshabilitado; esto cubre lectores de pantalla y
+      // cualquier activación por teclado que el navegador deje pasar.
+      showTab('resumen');
+      showDomainError(quotaMessage());
+      return;
+    }
+    showTab('resumen');
+    clearDomainError();
+    input.value = '';
     input.focus();
   });
 
@@ -692,44 +1054,92 @@
   }
 
   function applyPlanCopy() {
-    badge.textContent = `Plan: ${PLAN_LABEL[userPlan] || 'Starter'}`;
-    domainsCaption.textContent = userPlan === 'agencia'
-      ? 'Hasta 25 dominios en el canal MSP.'
-      : '1 dominio incluido en este plan.';
+    badge.textContent = `Plan: ${PLAN_LABEL[userPlan] || PLAN_LABEL[DEFAULT_PLAN]}`;
     rescanBtn.textContent = userPlan === 'agencia'
       ? 'Re-escaneo manual'
       : 'Re-escaneo manual (1 disponible)';
+    // El texto de "Mis dominios" depende de la cuota: lo gestiona applyQuotaUi.
+  }
+
+  /* El escaneo que viene de la landing se adopta respetando la cuota: el alta
+     la confirma el servidor. Si la deniega, se muestra el resultado igualmente
+     (el usuario vino a verlo) pero no se registra, y se explica por qué. */
+  async function adoptPendingRespectingQuota(report) {
+    const domain = String(report.domain || '').trim();
+    if (domain) input.value = domain;
+    if (!canTrack(domain)) {
+      renderResults(report, domain, { persist: false });
+      showDomainError(quotaMessage());
+      return;
+    }
+    try {
+      await ensureDomainRegistered(domain);
+    } catch (error) {
+      console.error('No se pudo registrar el dominio pendiente:', error);
+      renderResults(report, domain, { persist: false });
+      showDomainError(error.message || 'No se pudo registrar el dominio.');
+      return;
+    }
+    adoptPendingScan(report);
   }
 
   function revealSignedInShell(user) {
+    currentUid = (user && user.uid) || '';
     emailNode.textContent = (user && (user.email || user.displayName)) || '';
-    userPlan = 'starter';
+    userPlan = DEFAULT_PLAN;
+    domainCache = [];
     applyPlanGates(userPlan);
     applyPlanCopy();
-    renderDomains();
-    showScanView('empty');
     showTab('resumen');
+    const pending = consumePendingScan();
+    if (pending) {
+      adoptPendingScan(pending);
+    } else {
+      renderDomains();
+      showScanView('empty');
+    }
     app.classList.remove('hidden');
   }
 
   async function openDashboard(user) {
     currentUid = user.uid;
-    userPlan = normalizePlan(await initPlanAccess(user)) || 'starter';
+    userPlan = normalizePlan(await initPlanAccess(user)) || DEFAULT_PLAN;
     const userSnap = await getDoc(doc(getDb(), 'users', user.uid));
     const data = userSnap.exists() ? (userSnap.data() || {}) : {};
     emailNode.textContent = user.email || (data && data.email) || user.displayName || '';
     applyPlanCopy();
     showTab('resumen');
+
+    // Los dominios se cargan antes que nada: la cuota y la lista dependen de
+    // ellos. Si Firestore falla aquí, el panel sigue usable sin historial.
     try {
-      const stored = await fetchLatestScan(user.uid, data || {});
-      if (stored) restoreScan(stored);
-      else {
-        renderDomains();
-        showScanView('empty');
+      await loadDomains(user.uid);
+    } catch (error) {
+      logSubscriptionError(error, 'domains');
+      domainCache = [];
+    }
+    renderDomains();
+
+    // Prioridad al escaneo que el usuario trae de la landing: es más reciente
+    // que cualquier histórico y es lo que vino a ver tras registrarse o pagar.
+    const pending = consumePendingScan();
+    if (pending) {
+      await adoptPendingRespectingQuota(pending);
+      app.classList.remove('hidden');
+      return;
+    }
+
+    try {
+      let stored = await fetchLatestScan(user.uid, data || {});
+      // Sin "último escaneo" global pero con dominios registrados (p. ej. tras
+      // limpiar escaneos/{uid}): se recupera desde el historial del más reciente.
+      if (!stored && domainCache.length) {
+        stored = await fetchLatestDomainScan(user.uid, domainCache[0].id);
       }
+      if (stored) restoreScan(stored);
+      else showScanView('empty');
     } catch (error) {
       logSubscriptionError(error, 'scan');
-      renderDomains();
       showScanView('empty');
     }
     app.classList.remove('hidden');

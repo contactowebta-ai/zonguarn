@@ -743,6 +743,28 @@
   let timers = [];
   let stepTimer = null;
   let lastDomain = '';
+  let lastReport = null;
+
+  /* El escaneo de la landing se entrega al dashboard por sessionStorage: vive
+     en la misma pestaña durante registro/login/Stripe y muere al cerrarla, así
+     que el visitante no repite el escaneo ni queda rastro entre sesiones.
+     La clave debe coincidir con PENDING_SCAN_KEY en dashboard.html. */
+  const PENDING_SCAN_KEY = 'zonguarn.pendingScan';
+
+  function stashPendingScan() {
+    if (!lastReport) return;
+    try {
+      sessionStorage.setItem(PENDING_SCAN_KEY, JSON.stringify({
+        domain: lastReport.domain || lastDomain,
+        report: lastReport,
+        savedAt: Date.now(),
+      }));
+    } catch (error) {
+      // Storage bloqueado o lleno: el enlace sigue funcionando, solo se pierde
+      // el atajo y el usuario escaneará de nuevo desde el panel.
+      console.warn('No se pudo guardar el escaneo pendiente:', error);
+    }
+  }
 
   /* ─── Visibilidad de vistas ────────────────────────────────────────────
      El atributo `hidden` no basta por si solo: las secciones llevan clases
@@ -1063,6 +1085,7 @@
   }
 
   function renderResults(report, fallbackDomain) {
+    lastReport = report;
     const score = report.score_available ? report.security_score : null;
     const tone = toneFor(score);
     const counts = Object.assign(
@@ -1231,6 +1254,11 @@
 
   input.addEventListener('input', clearError);
   document.getElementById('new-scan').addEventListener('click', showLanding);
+
+  /* Se guarda antes de que el navegador siga el enlace (no se cancela la
+     navegación): al volver al dashboard, ya autenticado o con el pago hecho,
+     el reporte aparece cargado sin repetir el escaneo. */
+  document.getElementById('unlock-btn').addEventListener('click', stashPendingScan);
   document.getElementById('error-back').addEventListener('click', showLanding);
 
   document.getElementById('error-retry').addEventListener('click', () => {

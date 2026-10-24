@@ -23,6 +23,7 @@ import time
 import unittest
 from unittest import mock
 
+import httpcore
 import httpx
 
 from core_types import ScanStatus, Severity, TimeBudget
@@ -538,6 +539,92 @@ class TestPublicTargetValidation(unittest.TestCase):
             local_address=None,
             socket_options=None,
         )
+
+
+class _RecordingStream(httpcore.NetworkStream):
+    """Stream falso: anota el SNI y lo escrito, y responde un 200 sin cuerpo.
+
+    Permite recorrer el transporte real de httpx/httpcore (cabeceras, TLS,
+    parseo HTTP/1.1) sin abrir ningun socket.
+    """
+
+    RESPONSE = (
+        b"HTTP/1.1 200 OK\r\n"
+        b"Content-Length: 0\r\n"
+        b"Strict-Transport-Security: max-age=63072000; includeSubDomains; preload\r\n"
+        b"Content-Security-Policy: default-src 'self'; frame-ancestors 'none'\r\n"
+        b"X-Content-Type-Options: nosniff\r\n"
+        b"\r\n"
+    )
+
+    def __init__(self, record):
+        self.record = record
+        self._buffer = self.RESPONSE
+
+    def read(self, max_bytes, timeout=None):
+        chunk, self._buffer = self._buffer[:max_bytes], self._buffer[max_bytes:]
+        return chunk
+
+    def write(self, buffer, timeout=None):
+        self.record["written"] += bytes(buffer)
+
+    def close(self):
+        pass
+
+    def start_tls(self, ssl_context, server_hostname=None, timeout=None):
+        self.record["sni"] = server_hostname
+        return self
+
+    def get_extra_info(self, info):
+        return None
+
+
+class TestPinnedConnectionKeepsHostAndSni(unittest.TestCase):
+    """Fijar la IP no debe alterar lo que ve el servidor: Host y SNI del dominio.
+
+    Cloudflare y los CDN multi-tenant eligen certificado y sitio por SNI/Host;
+    si llegara la IP en cualquiera de los dos, responderian 403/421 o con el
+    certificado por defecto y el diagnostico seria falso.
+    """
+
+    def _scan_with_recording(self, domain):
+        record = {"written": b"", "sni": None, "connect": None}
+        dns_public = [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))
+        ]
+
+        def fake_connect_tcp(_backend, host, port, timeout=None,
+                             local_address=None, socket_options=None):
+            record["connect"] = (host, port)
+            return _RecordingStream(record)
+
+        with mock.patch.object(socket, "getaddrinfo", return_value=dns_public), \
+             mock.patch.object(httpcore.SyncBackend, "connect_tcp", fake_connect_tcp):
+            result = scan_security_headers(
+                domain, config=HeadersScanConfig(check_http_redirect=False)
+            )
+        return result, record
+
+    def test_tcp_a_la_ip_pero_host_y_sni_del_dominio(self):
+        result, record = self._scan_with_recording("ejemplo.com")
+
+        self.assertEqual(result.status, ScanStatus.COMPLETED)
+        self.assertEqual(result.http_status, 200)
+        # TCP: a la IP validada, nunca una segunda resolucion del nombre.
+        self.assertEqual(record["connect"], ("93.184.216.34", 443))
+        # TLS: SNI con el hostname original.
+        self.assertEqual(record["sni"], "ejemplo.com")
+        # HTTP: Host con el dominio, no con la IP.
+        written = record["written"].lower()
+        self.assertIn(b"host: ejemplo.com\r\n", written)
+        self.assertNotIn(b"host: 93.184.216.34", written)
+
+    def test_los_headers_leidos_son_los_del_servidor(self):
+        # Prueba de extremo a extremo del transporte fijado: los headers que
+        # llegan por el stream falso son los que evalua el motor.
+        result, _ = self._scan_with_recording("ejemplo.com")
+        self.assertTrue(result.headers.hsts.present)
+        self.assertEqual(result.findings, [])
 
 
 class TestScanFlow(unittest.TestCase):

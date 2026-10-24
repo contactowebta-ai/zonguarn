@@ -19,7 +19,7 @@ service cloud.firestore {
     }
 
     // Suba un plan aquí si añade uno nuevo. El número debe coincidir con PLAN_RANK
-    // en permissions.js (starter 1, business 2, agencia 3).
+    // en permissions.js (free 0, starter 1, business 2, agencia 3).
     function planRank(plan) {
       return plan == 'agencia' ? 3
            : plan == 'business' ? 2
@@ -36,15 +36,34 @@ service cloud.firestore {
     match /users/{uid} {
       allow read: if isOwner(uid);
 
-      // Alta: el cliente solo puede crearse como starter. Un admin/Cloud Function
-      // es quien debe subir el plan después (Stripe, consola, etc.).
+      // Alta: el cliente solo puede crearse como free. El webhook de Stripe
+      // (Admin SDK) es quien sube el plan a starter/business/agencia tras pagar.
       allow create: if isOwner(uid)
-        && request.resource.data.plan == 'starter';
+        && request.resource.data.plan == 'free';
 
       allow update: if isOwner(uid)
         && request.resource.data.plan == resource.data.plan;
 
       allow delete: if false;
+
+      // Dominios monitoreados por el usuario y su historial de escaneos.
+      // El documento del dominio es un resumen (último score, fecha, conteo);
+      // cada escaneo completo vive en scans/{scanId}.
+      //
+      // El alta pasa exclusivamente por POST /api/v1/domains (Admin SDK), que
+      // cuenta los dominios y aplica la cuota del plan en una transacción. Las
+      // reglas no pueden contar documentos, así que `create` se cierra aquí y
+      // el cliente solo lee y actualiza el resumen tras cada escaneo.
+      match /domains/{domainId} {
+        allow read, update: if isOwner(uid);
+        allow create, delete: if false;
+
+        match /scans/{scanId} {
+          allow read, create: if isOwner(uid);
+          // El historial es inmutable: un escaneo registrado no se reescribe.
+          allow update, delete: if false;
+        }
+      }
     }
 
     // Último escaneo del motor por usuario. El cliente lee y escribe el suyo.
