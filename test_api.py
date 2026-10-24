@@ -36,6 +36,7 @@ from ai_translator import (
     TranslationStatus,
 )
 from core_types import ScanStatus, Severity
+from domain_registry import DomainStatus, ScanRecord
 from orchestrator import DomainScanReport, ModuleOutcome
 
 SCAN_URL = "/api/v1/scan"
@@ -45,6 +46,20 @@ CHECKOUT_SESSION_URL = "/api/v1/checkout/session"
 USERS_ME_URL = "/api/v1/users/me"
 REPORT_PDF_URL = "/api/v1/report/pdf"
 DOMAINS_URL = "/api/v1/domains"
+BILLING_PORTAL_URL = "/api/v1/billing/portal"
+
+
+def _domain_status(
+    domain: str = "ejemplo.com",
+    *,
+    registered: bool = True,
+    count: int = 1,
+    limit: int = 1,
+    plan: str = "business",
+    scan_count: int = 1,
+) -> DomainStatus:
+    """Estado de dominio tal como lo devolveria `get_domain_status`."""
+    return DomainStatus(domain, registered, count, limit, plan, scan_count)
 
 # Varias pruebas provocan errores a proposito y el manejador los registra con su
 # traza. Silenciar el logger deja legible la salida de la suite.
@@ -356,15 +371,62 @@ class TestTranslateEndpoint(_ApiTestCase):
                 "subscriptionStatus": "active",
             },
         )
+        # El dominio del payload esta registrado en la cuenta y dentro de cuota.
+        self.domain_patcher = mock.patch.object(
+            main, "get_domain_status", return_value=_domain_status()
+        )
         self.auth_mock = self.auth_patcher.start()
         self.profile_mock = self.profile_patcher.start()
+        self.domain_mock = self.domain_patcher.start()
         self.client.headers["Authorization"] = "Bearer firebase-token"
 
     def tearDown(self) -> None:
         main.TRANSLATION_CACHE.clear()
+        self.domain_patcher.stop()
         self.profile_patcher.stop()
         self.auth_patcher.stop()
         super().tearDown()
+
+    def test_dominio_no_registrado_es_403(self):
+        # Cierre del exploit: traducir hallazgos de un dominio ajeno.
+        self.domain_mock.return_value = _domain_status(registered=False, count=1)
+        translator = mock.AsyncMock()
+        with mock.patch.object(
+            main, "translate_findings_to_business_async", translator
+        ):
+            response = self.client.post(
+                TRANSLATE_URL, json=_translation_payload("HDR_HSTS_MISSING")
+            )
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.json()["error"], "forbidden")
+        self.assertIn("no está registrado", response.json()["detail"])
+        translator.assert_not_awaited()
+        # Se consulta el dominio normalizado del payload, con el plan del perfil.
+        self.domain_mock.assert_called_once_with("uid-active", "ejemplo.com", "business")
+
+    def test_cuenta_sobre_cuota_es_403(self):
+        # Bajo de Agencia a Business conservando mas dominios de los que admite.
+        self.domain_mock.return_value = _domain_status(count=25, limit=1)
+        response = self.client.post(
+            TRANSLATE_URL, json=_translation_payload("HDR_HSTS_MISSING")
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertIn("25 dominios", response.json()["detail"])
+
+    def test_firestore_caido_al_leer_dominio_es_503(self):
+        self.domain_mock.side_effect = RuntimeError("deadline exceeded")
+        response = self.client.post(
+            TRANSLATE_URL, json=_translation_payload("HDR_HSTS_MISSING")
+        )
+        self.assertEqual(response.status_code, 503)
+
+    def test_plan_free_no_llega_a_consultar_el_dominio(self):
+        self.profile_mock.return_value = {"plan": "free"}
+        response = self.client.post(
+            TRANSLATE_URL, json=_translation_payload("HDR_HSTS_MISSING")
+        )
+        self.assertEqual(response.status_code, 403)
+        self.domain_mock.assert_not_called()
 
     def test_requiere_bearer(self):
         del self.client.headers["Authorization"]
@@ -921,6 +983,62 @@ class TestReportPdf(unittest.TestCase):
                 )
         self.assertEqual(respuesta.status_code, 503)
 
+    def test_dominio_no_registrado_no_genera_pdf(self):
+        # El exploit: un Starter con 1 dominio pedia PDFs de cualquier otro
+        # enviando hallazgos arbitrarios. Ahora el dominio debe ser suyo.
+        with mock.patch.object(
+            main,
+            "verify_firebase_id_token",
+            return_value={"uid": "uid-1", "email": "owner@empresa.com"},
+        ), mock.patch.object(
+            main, "get_user_profile", return_value=self.STARTER_PAGADO
+        ), mock.patch.object(
+            main,
+            "get_domain_status",
+            return_value=_domain_status("empresa.com", registered=False, plan="starter"),
+        ), mock.patch.object(
+            main, "_translate_payload", new=mock.AsyncMock()
+        ) as translate_mock, mock.patch.object(
+            main, "generate_executive_pdf"
+        ) as pdf_mock:
+            with TestClient(main.app) as client:
+                respuesta = client.post(
+                    REPORT_PDF_URL,
+                    headers={"Authorization": "Bearer firebase-token"},
+                    json=self.PAYLOAD,
+                )
+
+        self.assertEqual(respuesta.status_code, 403)
+        self.assertEqual(respuesta.json()["error"], "forbidden")
+        self.assertIn("empresa.com", respuesta.json()["detail"])
+        translate_mock.assert_not_awaited()
+        pdf_mock.assert_not_called()
+
+    def test_cuenta_sobre_cuota_no_genera_pdf(self):
+        with mock.patch.object(
+            main,
+            "verify_firebase_id_token",
+            return_value={"uid": "uid-1", "email": "owner@empresa.com"},
+        ), mock.patch.object(
+            main,
+            "get_user_profile",
+            return_value={"plan": "business", "subscriptionStatus": "active"},
+        ), mock.patch.object(
+            main,
+            "get_domain_status",
+            return_value=_domain_status("empresa.com", count=3, limit=1),
+        ), mock.patch.object(
+            main, "generate_executive_pdf"
+        ) as pdf_mock:
+            with TestClient(main.app) as client:
+                respuesta = client.post(
+                    REPORT_PDF_URL,
+                    headers={"Authorization": "Bearer firebase-token"},
+                    json=self.PAYLOAD,
+                )
+        self.assertEqual(respuesta.status_code, 403)
+        pdf_mock.assert_not_called()
+
     def test_traduce_y_devuelve_pdf(self):
         translations = [
             {
@@ -946,6 +1064,10 @@ class TestReportPdf(unittest.TestCase):
             main, "get_user_profile", return_value=self.STARTER_PAGADO
         ), mock.patch.object(
             main,
+            "get_domain_status",
+            return_value=_domain_status("empresa.com", plan="starter"),
+        ) as domain_mock, mock.patch.object(
+            main,
             "_translate_payload",
             new=mock.AsyncMock(return_value=translations),
         ) as translate_mock, mock.patch.object(
@@ -961,6 +1083,7 @@ class TestReportPdf(unittest.TestCase):
                 )
 
         self.assertEqual(respuesta.status_code, 200)
+        domain_mock.assert_called_once_with("uid-1", "empresa.com", "starter")
         self.assertEqual(respuesta.headers["content-type"], "application/pdf")
         self.assertIn(
             'filename="zonguarn-empresa.com.pdf"',
@@ -1078,6 +1201,218 @@ class TestCreateDomain(unittest.TestCase):
         )
         self.assertEqual(respuesta.status_code, 503)
         self.assertEqual(respuesta.json()["error"], "service_unavailable")
+
+
+class TestAuthenticatedScan(_ApiTestCase):
+    """POST /api/v1/scan con Bearer: dominio propio y regla de re-escaneo."""
+
+    HEADERS = {"Authorization": "Bearer firebase-token"}
+    BUSINESS_ACTIVO = {"plan": "business", "subscriptionStatus": "active"}
+    STARTER_PAGADO = {"plan": "starter", "paidAt": "2026-10-01T00:00:00Z"}
+
+    def _scan(
+        self,
+        *,
+        profile,
+        status,
+        record=None,
+        token=None,
+        domain="ejemplo.com",
+    ):
+        record = record or mock.Mock(
+            return_value=ScanRecord(domain, "scan-1", status.scan_count + 1)
+        )
+        token = token or mock.Mock(return_value={"uid": "uid-1"})
+        with mock.patch.object(main, "verify_firebase_id_token", token), mock.patch.object(
+            main, "get_user_profile", return_value=profile
+        ), mock.patch.object(
+            main, "get_domain_status", return_value=status
+        ) as status_mock, mock.patch.object(main, "record_scan", record):
+            respuesta = self.client.post(SCAN_URL, json={"domain": domain}, headers=self.HEADERS)
+        return respuesta, status_mock, record
+
+    def test_sin_bearer_sigue_siendo_anonimo_y_no_toca_firestore(self):
+        with mock.patch.object(main, "get_domain_status") as status_mock, mock.patch.object(
+            main, "record_scan"
+        ) as record:
+            respuesta = self.client.post(SCAN_URL, json={"domain": "ejemplo.com"})
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertNotIn("history", respuesta.json())
+        status_mock.assert_not_called()
+        record.assert_not_called()
+
+    def test_bearer_invalido_es_401_y_no_escanea(self):
+        respuesta, _, _ = self._scan(
+            profile=self.BUSINESS_ACTIVO,
+            status=_domain_status(scan_count=0),
+            token=mock.Mock(side_effect=ValueError("expired")),
+        )
+        self.assertEqual(respuesta.status_code, 401)
+        self.scan_mock.assert_not_awaited()
+
+    def test_escaneo_inicial_de_starter_se_registra(self):
+        status = _domain_status(plan="starter", scan_count=0)
+        respuesta, status_mock, record = self._scan(profile=self.STARTER_PAGADO, status=status)
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertEqual(
+            respuesta.json()["history"],
+            {"recorded": True, "scan_id": "scan-1", "scan_count": 1},
+        )
+        status_mock.assert_called_once_with("uid-1", "ejemplo.com", "starter")
+        record.assert_called_once()
+        uid, domain, report = record.call_args.args
+        self.assertEqual((uid, domain), ("uid-1", "ejemplo.com"))
+        self.assertEqual(report["security_score"], 55)
+
+    def test_starter_no_puede_reescanear(self):
+        respuesta, _, record = self._scan(
+            profile=self.STARTER_PAGADO,
+            status=_domain_status(plan="starter", scan_count=1),
+        )
+        self.assertEqual(respuesta.status_code, 403)
+        self.assertEqual(respuesta.json()["error"], "forbidden")
+        self.assertIn("Business o Agencia", respuesta.json()["detail"])
+        self.scan_mock.assert_not_awaited()
+        record.assert_not_called()
+
+    def test_free_tampoco_reescanea(self):
+        respuesta, _, _ = self._scan(
+            profile={"plan": "free"},
+            status=_domain_status(plan="free", scan_count=1),
+        )
+        self.assertEqual(respuesta.status_code, 403)
+        self.scan_mock.assert_not_awaited()
+
+    def test_business_activo_reescanea(self):
+        respuesta, _, record = self._scan(
+            profile=self.BUSINESS_ACTIVO,
+            status=_domain_status(plan="business", scan_count=7),
+        )
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertEqual(respuesta.json()["history"]["scan_count"], 8)
+        record.assert_called_once()
+
+    def test_business_con_suscripcion_cancelada_no_reescanea(self):
+        respuesta, _, _ = self._scan(
+            profile={"plan": "business", "subscriptionStatus": "canceled"},
+            status=_domain_status(plan="business", scan_count=1),
+        )
+        self.assertEqual(respuesta.status_code, 403)
+        self.scan_mock.assert_not_awaited()
+
+    def test_agencia_reescanea(self):
+        respuesta, _, _ = self._scan(
+            profile={"plan": "agencia", "subscriptionStatus": "trialing"},
+            status=_domain_status(plan="agencia", limit=25, count=10, scan_count=3),
+        )
+        self.assertEqual(respuesta.status_code, 200)
+
+    def test_dominio_no_registrado_es_403(self):
+        respuesta, _, _ = self._scan(
+            profile=self.BUSINESS_ACTIVO,
+            status=_domain_status(registered=False, count=1, scan_count=0),
+        )
+        self.assertEqual(respuesta.status_code, 403)
+        self.assertIn("Mis dominios", respuesta.json()["detail"])
+        self.scan_mock.assert_not_awaited()
+
+    def test_cuenta_sobre_cuota_es_403(self):
+        respuesta, _, _ = self._scan(
+            profile=self.BUSINESS_ACTIVO,
+            status=_domain_status(count=25, limit=1, scan_count=0),
+        )
+        self.assertEqual(respuesta.status_code, 403)
+        self.scan_mock.assert_not_awaited()
+
+    def test_si_no_se_pudo_registrar_el_resultado_se_devuelve_igual(self):
+        respuesta, _, _ = self._scan(
+            profile=self.BUSINESS_ACTIVO,
+            status=_domain_status(scan_count=2),
+            record=mock.Mock(side_effect=RuntimeError("deadline exceeded")),
+        )
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertEqual(
+            respuesta.json()["history"],
+            {"recorded": False, "scan_id": None, "scan_count": 2},
+        )
+
+    def test_firestore_caido_al_leer_el_dominio_es_503(self):
+        with mock.patch.object(
+            main, "verify_firebase_id_token", return_value={"uid": "uid-1"}
+        ), mock.patch.object(
+            main, "get_user_profile", return_value=self.BUSINESS_ACTIVO
+        ), mock.patch.object(
+            main, "get_domain_status", side_effect=RuntimeError("ADC missing")
+        ):
+            respuesta = self.client.post(
+                SCAN_URL, json={"domain": "ejemplo.com"}, headers=self.HEADERS
+            )
+        self.assertEqual(respuesta.status_code, 503)
+        self.scan_mock.assert_not_awaited()
+
+
+class TestBillingPortal(unittest.TestCase):
+    PAYLOAD = {"return_url": "https://app.example/dashboard.html"}
+    HEADERS = {"Authorization": "Bearer firebase-token"}
+
+    def _post(self, payload=None, *, portal=None):
+        portal = portal or mock.Mock(
+            return_value={"url": "https://billing.stripe.com/p/session/test"}
+        )
+        with mock.patch.object(
+            main, "verify_firebase_id_token", return_value={"uid": "uid-1"}
+        ), mock.patch.object(main, "create_billing_portal_session", portal):
+            with TestClient(main.app) as client:
+                respuesta = client.post(
+                    BILLING_PORTAL_URL, json=payload or self.PAYLOAD, headers=self.HEADERS
+                )
+        return respuesta, portal
+
+    def test_sin_bearer_es_401(self):
+        with TestClient(main.app) as client:
+            respuesta = client.post(BILLING_PORTAL_URL, json=self.PAYLOAD)
+        self.assertEqual(respuesta.status_code, 401)
+
+    def test_devuelve_la_url_del_portal(self):
+        respuesta, portal = self._post()
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertEqual(
+            respuesta.json(), {"url": "https://billing.stripe.com/p/session/test"}
+        )
+        # El cliente de Stripe lo resuelve el servidor a partir del uid.
+        portal.assert_called_once_with(
+            uid="uid-1", return_url="https://app.example/dashboard.html"
+        )
+
+    def test_acepta_returnUrl_en_camelCase(self):
+        respuesta, portal = self._post({"returnUrl": "https://app.example/x"})
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertEqual(portal.call_args.kwargs["return_url"], "https://app.example/x")
+
+    def test_return_url_no_http_es_400(self):
+        respuesta, portal = self._post({"return_url": "javascript:alert(1)"})
+        self.assertEqual(respuesta.status_code, 400)
+        portal.assert_not_called()
+
+    def test_sin_cliente_stripe_es_404(self):
+        respuesta, _ = self._post(
+            portal=mock.Mock(side_effect=LookupError("No hay facturación"))
+        )
+        self.assertEqual(respuesta.status_code, 404)
+        self.assertEqual(respuesta.json()["error"], "not_found")
+
+    def test_stripe_sin_configurar_es_503(self):
+        respuesta, _ = self._post(
+            portal=mock.Mock(side_effect=RuntimeError("STRIPE_SECRET_KEY"))
+        )
+        self.assertEqual(respuesta.status_code, 503)
+
+    def test_fallo_inesperado_es_503_sin_filtrar_detalles(self):
+        respuesta, _ = self._post(
+            portal=mock.Mock(side_effect=ConnectionError("internal host 10.0.0.5"))
+        )
+        self.assertEqual(respuesta.status_code, 503)
+        self.assertNotIn("10.0.0.5", respuesta.text)
 
 
 class TestStripeWebhook(unittest.TestCase):

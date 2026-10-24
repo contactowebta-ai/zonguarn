@@ -35,13 +35,27 @@ logger = logging.getLogger("zonguarn.domains")
 __all__ = [
     "PLAN_DOMAIN_LIMIT",
     "DEFAULT_PLAN",
+    "RESCAN_PLANS",
     "DomainQuotaExceeded",
     "DomainRegistration",
+    "DomainStatus",
+    "ScanRecord",
     "domain_limit_for",
+    "get_domain_status",
+    "over_quota_message",
+    "record_scan",
     "register_domain",
 ]
 
 DEFAULT_PLAN = "free"
+
+RESCAN_PLANS = frozenset({"business", "agencia"})
+"""Planes que pueden volver a escanear un dominio ya escaneado.
+
+free y starter incluyen unicamente el escaneo inicial de su dominio
+(`scanCount == 1`); cualquier re-escaneo exige business o agencia con
+suscripcion vigente. La comprobacion de vigencia la hace la API con el perfil.
+"""
 
 PLAN_DOMAIN_LIMIT: dict[str, int] = {
     "free": 1,
@@ -87,6 +101,41 @@ class DomainRegistration:
         return asdict(self)
 
 
+@dataclass(frozen=True)
+class DomainStatus:
+    """Situacion de un dominio concreto dentro de la cuenta.
+
+    Es lo que necesitan /scan, /translate y /report/pdf para decidir: si el
+    dominio esta dado de alta, cuantos dominios tiene la cuenta frente a su
+    limite y cuantos escaneos lleva ese dominio.
+    """
+
+    domain: str
+    registered: bool
+    count: int
+    limit: int
+    plan: str
+    scan_count: int = 0
+
+    @property
+    def over_quota(self) -> bool:
+        """True si la cuenta tiene mas dominios de los que admite su plan
+        (p. ej. tras bajar de Agencia a Business conservando 25 dominios)."""
+        return self.count > self.limit
+
+
+@dataclass(frozen=True)
+class ScanRecord:
+    """Resultado de registrar un escaneo en el historial del dominio."""
+
+    domain: str
+    scan_id: str
+    scan_count: int
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"recorded": True, "scan_id": self.scan_id, "scan_count": self.scan_count}
+
+
 class DomainQuotaExceeded(Exception):
     """El usuario ya tiene tantos dominios como permite su plan."""
 
@@ -107,6 +156,135 @@ def quota_message(plan: str, limit: int) -> str:
         f"Tu plan {label} permite monitorear {limit} {unidad}. "
         f"Actualiza a Agencia para añadir hasta {PLAN_DOMAIN_LIMIT['agencia']}."
     )
+
+
+def over_quota_message(plan: str, count: int, limit: int) -> str:
+    """Cuenta con mas dominios de los que admite el plan actual."""
+    label = PLAN_LABEL.get(plan, plan.capitalize() or "Free")
+    unidad = "dominio" if limit == 1 else "dominios"
+    return (
+        f"Tu cuenta tiene {count} dominios registrados pero tu plan {label} "
+        f"admite {limit} {unidad}. Amplía el plan para seguir usando los reportes."
+    )
+
+
+def _domain_key(uid: str, domain: str) -> tuple[str, str]:
+    uid = str(uid or "").strip()
+    domain = str(domain or "").strip().lower()
+    if not uid or not domain:
+        raise ValueError("uid y domain son obligatorios")
+    return uid, domain
+
+
+def get_domain_status(uid: str, domain: str, plan: str | None) -> DomainStatus:
+    """Lee `users/{uid}/domains/{domain}` y cuenta los dominios de la cuenta.
+
+    Lecturas sueltas (no transaccionales): se usan para autorizar, no para
+    escribir, y una carrera aqui solo puede dar un conteo desfasado en uno.
+
+    Raises:
+        ValueError: uid o dominio vacios.
+        Exception: fallo de Firestore, para que la API responda 503.
+    """
+    uid, domain = _domain_key(uid, domain)
+    plan_key = normalize_plan(plan)
+    limit = domain_limit_for(plan_key)
+
+    db = init_firebase_admin()
+    domains_ref = db.collection("users").document(uid).collection("domains")
+    snapshot = domains_ref.document(domain).get()
+    count = len(list(domains_ref.get()))
+
+    scan_count = 0
+    if snapshot.exists:
+        data = snapshot.to_dict() or {}
+        try:
+            scan_count = max(0, int(data.get("scanCount") or 0))
+        except (TypeError, ValueError):
+            scan_count = 0
+
+    return DomainStatus(
+        domain=domain,
+        registered=bool(snapshot.exists),
+        count=count,
+        limit=limit,
+        plan=plan_key,
+        scan_count=scan_count,
+    )
+
+
+_SCAN_FIELDS = (
+    "domain",
+    "scanned_at",
+    "duration_ms",
+    "tenant_id",
+    "domain_id",
+    "scan_id",
+    "security_score",
+    "score_available",
+    "max_severity",
+    "coverage",
+    "findings_summary",
+    "findings",
+)
+"""Proyeccion del reporte que se guarda en el historial. Misma forma que la
+que escribia el cliente, para que el dashboard la lea sin distinguir origen.
+Se omiten `modules` y los detalles crudos: pesan y el panel no los usa."""
+
+
+def record_scan(uid: str, domain: str, report: dict[str, Any]) -> ScanRecord:
+    """Guarda un escaneo en `scans/{scanId}` y actualiza el resumen del dominio.
+
+    Lo llama la API tras un escaneo autenticado. Que sea el servidor quien
+    incrementa `scanCount` es lo que da valor a la regla "starter solo escaneo
+    inicial": el cliente no decide cuantos escaneos lleva su dominio.
+
+    El documento del dominio debe existir (lo crea `register_domain`); el
+    `set(merge=True)` sobre el resumen no lo crearia con la forma completa.
+
+    Raises:
+        ValueError: uid o dominio vacios.
+        Exception: fallo de Firestore, que la API registra sin ocultar el
+            resultado del escaneo al usuario.
+    """
+    uid, domain = _domain_key(uid, domain)
+
+    db = init_firebase_admin()
+    domain_ref = db.collection("users").document(uid).collection("domains").document(domain)
+    scans_ref = domain_ref.collection("scans")
+    requested_id = str(report.get("scan_id") or "").strip()
+    scan_ref = scans_ref.document(requested_id) if requested_id else scans_ref.document()
+
+    now = firestore.SERVER_TIMESTAMP
+    scan_doc: dict[str, Any] = {key: report.get(key) for key in _SCAN_FIELDS if key in report}
+    scan_doc.update({"uid": uid, "recordedBy": "api", "createdAt": now, "updatedAt": now})
+
+    summary = {
+        "domain": domain,
+        "lastScanId": scan_ref.id,
+        "lastScore": report.get("security_score"),
+        "lastScoreAvailable": report.get("score_available"),
+        "lastMaxSeverity": report.get("max_severity"),
+        "lastFindingsSummary": report.get("findings_summary") or {},
+        "lastScanAt": now,
+        "scanCount": firestore.Increment(1),
+        "updatedAt": now,
+    }
+
+    batch = db.batch()
+    batch.set(scan_ref, scan_doc)
+    batch.set(domain_ref, summary, merge=True)
+    batch.commit()
+
+    refreshed = domain_ref.get()
+    data = (refreshed.to_dict() or {}) if refreshed.exists else {}
+    try:
+        scan_count = int(data.get("scanCount") or 0)
+    except (TypeError, ValueError):
+        scan_count = 0
+
+    logger.info("users/%s/domains/%s escaneo registrado (%s, total=%d)", uid, domain, scan_ref.id, scan_count)
+    return ScanRecord(domain=domain, scan_id=scan_ref.id, scan_count=scan_count)
 
 
 def _new_domain_document(domain: str) -> dict[str, Any]:

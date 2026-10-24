@@ -83,7 +83,16 @@
           <h1 class="mt-3 text-[1.75rem] font-extrabold tracking-[-0.04em] text-slate-900 sm:text-[2rem]">Bienvenido</h1>
           <p id="session-email" class="mt-2 text-[15px] text-slate-500"></p>
         </div>
-        <span id="plan-badge" class="rounded-full border border-slate-200 bg-white px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.14em] text-slate-900 shadow-sm">Plan: —</span>
+        <div class="flex flex-col items-end gap-2">
+          <div class="flex items-center gap-2">
+            <span id="plan-badge" class="rounded-full border border-slate-200 bg-white px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.14em] text-slate-900 shadow-sm">Plan: —</span>
+            <button type="button" id="manage-billing-btn" data-plan-requerido="business"
+              class="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-[12px] font-semibold text-slate-700 shadow-sm outline-none transition-all duration-200 hover:border-slate-900 hover:text-slate-900 active:scale-95 disabled:cursor-wait disabled:opacity-60">
+              Gestionar suscripción
+            </button>
+          </div>
+          <p id="billing-status" role="status" class="hidden max-w-xs text-right font-mono text-[11px] text-red-600"></p>
+        </div>
       </div>
 
       <form id="scan-form" novalidate class="mt-8 w-full max-w-2xl">
@@ -117,6 +126,16 @@
             class="rounded-xl bg-slate-900 px-4 py-2.5 text-[13px] font-semibold text-white outline-none transition-all duration-200 hover:bg-slate-800 active:scale-95 disabled:opacity-50">
             Re-escaneo manual
           </button>
+        </div>
+
+        <div id="rescan-note" hidden class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-5 py-4">
+          <p class="text-[13px] text-amber-900">
+            <span id="rescan-note-text">Tu plan incluye el escaneo inicial de este dominio.</span>
+          </p>
+          <a href="paquetes.html"
+            class="rounded-xl bg-slate-900 px-4 py-2 text-[13px] font-semibold text-white outline-none transition-all duration-200 hover:bg-slate-800 active:scale-95">
+            Pasar a Business
+          </a>
         </div>
 
         <div id="scan-empty" class="rounded-xl border border-dashed border-slate-200 bg-white px-6 py-16 text-center shadow-sm">
@@ -249,10 +268,11 @@
     setDoc,
   } from 'https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js';
   import { getDb, getFirebaseAuth, signOutCurrentUser } from './auth-client.js';
-  import { applyPlanGates, domainLimitFor, initPlanAccess } from './permissions.js';
+  import { applyPlanGates, canRescan as planCanRescan, domainLimitFor, initPlanAccess } from './permissions.js';
 
   const SCAN_ENDPOINT = '/api/v1/scan';
   const DOMAINS_ENDPOINT = '/api/v1/domains';
+  const BILLING_PORTAL_ENDPOINT = '/api/v1/billing/portal';
   const SCAN_COLLECTION = 'escaneos';
   // Escaneo hecho en la landing antes de registrarse/pagar. index.html lo deja
   // en sessionStorage al pulsar "Desbloquear"; aquí se consume una sola vez.
@@ -298,6 +318,10 @@
   const navItems = document.querySelectorAll('[data-tab]');
   const panels = document.querySelectorAll('[data-panel]');
   const rescanBtn = document.getElementById('rescan-btn');
+  const rescanNote = document.getElementById('rescan-note');
+  const rescanNoteText = document.getElementById('rescan-note-text');
+  const manageBillingBtn = document.getElementById('manage-billing-btn');
+  const billingStatus = document.getElementById('billing-status');
   const addDomainBtn = document.getElementById('add-domain-btn');
   const domainsCaption = document.getElementById('domains-caption');
   const domainsQuota = document.getElementById('domains-quota');
@@ -376,6 +400,35 @@
      frena la incorporación de dominios nuevos. */
   function canTrack(domain) {
     return isTracked(domain) || !quotaReached();
+  }
+
+  /* ─── Re-escaneo ────────────────────────────────────────────────────────
+     free y starter incluyen solo el escaneo inicial de su dominio. La regla
+     la aplica POST /api/v1/scan con el scanCount que el propio servidor
+     mantiene; aquí se replica para avisar antes de lanzar la petición. */
+  function canRescan() {
+    return planCanRescan(userPlan);
+  }
+
+  function scanCountOf(domain) {
+    const entry = domainCache.find((item) => item.id === domain);
+    return Number(entry && entry.scanCount) || 0;
+  }
+
+  function rescanBlocked(domain) {
+    return Boolean(domain) && scanCountOf(domain) >= 1 && !canRescan();
+  }
+
+  function rescanMessage(domain) {
+    return `El escaneo inicial de ${domain} ya se realizó. El re-escaneo requiere un plan Business o Agencia.`;
+  }
+
+  function applyRescanUi() {
+    const blocked = rescanBlocked(lastDomain);
+    rescanNote.hidden = !blocked;
+    if (blocked) {
+      rescanNoteText.textContent = `Tu plan ${PLAN_LABEL[userPlan] || PLAN_LABEL[DEFAULT_PLAN]} incluye el escaneo inicial de ${lastDomain}. Para volver a escanearlo necesitas Business o Agencia.`;
+    }
   }
 
   function quotaMessage() {
@@ -518,13 +571,43 @@
     renderDomains();
   }
 
-  async function persistScan(uid, report) {
+  /* Escaneo autenticado: el servidor ya escribió scans/{id} y el resumen
+     (incluido scanCount). Aquí solo se refleja en la caché local. */
+  function adoptServerHistory(payload, history) {
+    const domain = payload.domain;
+    if (!domain || !history) return;
+    upsertDomainCache({
+      id: domain,
+      domain,
+      lastScanId: history.scan_id || null,
+      lastScore: payload.security_score,
+      lastScoreAvailable: payload.score_available,
+      lastMaxSeverity: payload.max_severity,
+      lastFindingsSummary: payload.findings_summary,
+      lastScanAt: new Date(),
+      scanCount: Number(history.scan_count) || scanCountOf(domain) + 1,
+    });
+    renderDomains();
+  }
+
+  async function persistScan(uid, report, { history = true } = {}) {
     if (!uid || !report) return;
     const payload = reportForStorage(report, uid);
+    const serverHistory = report.history && report.history.recorded ? report.history : null;
+    let historyTask;
+    if (!history) {
+      historyTask = Promise.resolve();
+    } else if (serverHistory) {
+      historyTask = Promise.resolve().then(() => adoptServerHistory(payload, serverHistory));
+    } else {
+      // Escaneo anónimo adoptado desde la landing (o el servidor no pudo
+      // registrar): el cliente escribe el historial, como siempre pudo.
+      historyTask = persistDomainHistory(uid, payload, report);
+    }
     const results = await Promise.allSettled([
       setDoc(scanDocRef(uid), payload),
       setDoc(doc(getDb(), 'users', uid), { lastScan: payload }, { merge: true }),
-      persistDomainHistory(uid, payload, report),
+      historyTask,
     ]);
     results.forEach((result, index) => {
       if (result.status !== 'rejected') return;
@@ -711,6 +794,7 @@
 
   function renderDomains() {
     applyQuotaUi();
+    applyRescanUi();
     domainList.replaceChildren();
     if (!domainCache.length) {
       const empty = document.createElement('li');
@@ -787,7 +871,7 @@
     return cell;
   }
 
-  function renderResults(report, domain, { persist = true } = {}) {
+  function renderResults(report, domain, { persist = true, history = true } = {}) {
     const score = report.score_available ? report.security_score : null;
     const counts = Object.assign(
       { critical: 0, high: 0, medium: 0, total: 0 },
@@ -839,22 +923,34 @@
 
     renderDomains();
     showScanView('results');
-    if (persist) persistScan(currentUid, report);
+    if (persist) persistScan(currentUid, report, { history });
   }
 
+  /* El escaneo del panel va autenticado: así el servidor comprueba que el
+     dominio es de la cuenta, aplica la regla de re-escaneo y registra el
+     resultado en el historial él mismo. */
   async function requestScan(domain) {
+    const user = getFirebaseAuth().currentUser;
+    if (!user) throw new Error('Sesión no disponible. Vuelva a iniciar sesión.');
+    const idToken = await user.getIdToken();
     const controller = new AbortController();
     const abortTimer = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
     try {
       const response = await fetch(SCAN_ENDPOINT, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
         body: JSON.stringify({ domain }),
         signal: controller.signal,
       });
       const payload = await response.json().catch(() => null);
       if (!response.ok) {
-        throw new Error((payload && payload.detail) || `El servidor respondió ${response.status}.`);
+        const error = new Error((payload && payload.detail) || `El servidor respondió ${response.status}.`);
+        error.status = response.status;
+        throw error;
       }
       if (!payload || typeof payload !== 'object') {
         throw new Error('La respuesta del servidor no es un reporte válido.');
@@ -878,6 +974,10 @@
       console.error(error);
       showScanView(lastDomain ? 'results' : 'empty');
       showDomainError(error.message || 'No se pudo completar el escaneo.');
+      if (error.status === 403) {
+        // El servidor sabe algo que la caché no (cuota, scanCount): resincronizar.
+        loadDomains(currentUid).then(renderDomains).catch(() => {});
+      }
     } finally {
       scanBtn.disabled = false;
     }
@@ -893,6 +993,10 @@
     // Atajo local: si la caché ya dice que no cabe, no hace falta preguntar.
     if (!canTrack(domain)) {
       showDomainError(quotaMessage());
+      return;
+    }
+    if (rescanBlocked(domain)) {
+      showDomainError(rescanMessage(domain));
       return;
     }
     // El alta se confirma en el servidor ANTES de gastar un escaneo: si la
@@ -940,7 +1044,44 @@
       input.focus();
       return;
     }
+    // El botón ya está oculto para free/starter; esto cubre un DOM manipulado.
+    if (rescanBlocked(lastDomain)) {
+      showDomainError(rescanMessage(lastDomain));
+      return;
+    }
     runScan(lastDomain);
+  });
+
+  manageBillingBtn.addEventListener('click', async () => {
+    const user = getFirebaseAuth().currentUser;
+    if (!user) return;
+    manageBillingBtn.disabled = true;
+    billingStatus.textContent = '';
+    billingStatus.classList.add('hidden');
+    try {
+      const idToken = await user.getIdToken();
+      const response = await fetch(BILLING_PORTAL_ENDPOINT, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ return_url: new URL('dashboard.html', window.location.href).href }),
+      });
+      const payload = await response.json().catch(() => null);
+      if (!response.ok || !payload || !payload.url) {
+        throw new Error(
+          (payload && payload.detail) || `No se pudo abrir el portal (${response.status}).`,
+        );
+      }
+      window.location.assign(payload.url);
+    } catch (error) {
+      console.error('No se pudo abrir el portal de facturación:', error);
+      billingStatus.textContent = error.message || 'No se pudo abrir el portal de facturación.';
+      billingStatus.classList.remove('hidden');
+      manageBillingBtn.disabled = false;
+    }
   });
 
   document.getElementById('download-pdf').addEventListener('click', async (event) => {
@@ -1055,9 +1196,9 @@
 
   function applyPlanCopy() {
     badge.textContent = `Plan: ${PLAN_LABEL[userPlan] || PLAN_LABEL[DEFAULT_PLAN]}`;
-    rescanBtn.textContent = userPlan === 'agencia'
-      ? 'Re-escaneo manual'
-      : 'Re-escaneo manual (1 disponible)';
+    // Business y Agencia re-escanean sin tope; para el resto el botón está
+    // oculto por data-plan-requerido y la nota explica el porqué.
+    rescanBtn.textContent = 'Re-escaneo manual';
     // El texto de "Mis dominios" depende de la cuota: lo gestiona applyQuotaUi.
   }
 
@@ -1070,6 +1211,13 @@
     if (!canTrack(domain)) {
       renderResults(report, domain, { persist: false });
       showDomainError(quotaMessage());
+      return;
+    }
+    // Dominio ya escaneado y plan sin re-escaneo: se muestra y se guarda como
+    // "último escaneo" del usuario, pero no entra en el historial del dominio.
+    if (rescanBlocked(domain)) {
+      renderResults(report, domain, { persist: true, history: false });
+      showDomainError(rescanMessage(domain));
       return;
     }
     try {

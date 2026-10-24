@@ -7,10 +7,14 @@ from unittest import mock
 
 import domain_registry
 from domain_registry import (
+    RESCAN_PLANS,
     DomainQuotaExceeded,
     _register_in_transaction,
     domain_limit_for,
+    get_domain_status,
+    over_quota_message,
     quota_message,
+    record_scan,
     register_domain,
 )
 
@@ -34,27 +38,61 @@ class _DocRef:
         self.id = path.rsplit("/", 1)[-1]
 
     def get(self, transaction=None):
-        transaction.reads.append(self.path)
+        # Fuera de transaccion (get_domain_status, record_scan) no hay registro.
+        if transaction is not None:
+            transaction.reads.append(self.path)
         return _Snap(self.id, self.store.get(self.path))
 
     def collection(self, name):
         return _CollectionRef(self.store, f"{self.path}/{name}")
 
 
+_AUTO_IDS = iter(f"auto-{n}" for n in range(1, 10_000))
+
+
 class _CollectionRef:
     def __init__(self, store, prefix):
         self.store, self.prefix = store, prefix
 
-    def document(self, doc_id):
-        return _DocRef(self.store, f"{self.prefix}/{doc_id}")
+    def document(self, doc_id=None):
+        return _DocRef(self.store, f"{self.prefix}/{doc_id or next(_AUTO_IDS)}")
 
     def get(self, transaction=None):
-        transaction.reads.append(self.prefix + "/*")
+        if transaction is not None:
+            transaction.reads.append(self.prefix + "/*")
         return [
             _Snap(path.rsplit("/", 1)[-1], data)
             for path, data in self.store.items()
             if path.rpartition("/")[0] == self.prefix
         ]
+
+
+class _Increment:
+    """Marca que el fake aplica como lo haria Firestore: suma sobre lo existente."""
+
+    def __init__(self, value):
+        self.value = value
+
+
+class _Batch:
+    def __init__(self, store):
+        self.store = store
+        self.ops = []
+        self.committed = False
+
+    def set(self, ref, data, merge=False):
+        self.ops.append((ref.path, dict(data), merge))
+
+    def commit(self):
+        for path, data, merge in self.ops:
+            current = dict(self.store.get(path, {})) if merge else {}
+            for key, value in data.items():
+                if isinstance(value, _Increment):
+                    current[key] = int(current.get(key) or 0) + value.value
+                else:
+                    current[key] = value
+            self.store[path] = current
+        self.committed = True
 
 
 class _Transaction:
@@ -80,9 +118,35 @@ class _Db:
     def transaction(self):
         return _Transaction(self.store)
 
+    def batch(self):
+        self.last_batch = _Batch(self.store)
+        return self.last_batch
 
-def _domains(uid, *names):
-    return {f"users/{uid}/domains/{d}": {"domain": d, "scanCount": 1} for d in names}
+
+def _domains(uid, *names, scan_count=1):
+    return {
+        f"users/{uid}/domains/{d}": {"domain": d, "scanCount": scan_count} for d in names
+    }
+
+
+def _report(domain="empresa.com", **extra):
+    base = {
+        "domain": domain,
+        "scanned_at": "2026-10-24T20:00:00+00:00",
+        "duration_ms": 8000,
+        "tenant_id": None,
+        "domain_id": None,
+        "scan_id": None,
+        "security_score": 61,
+        "score_available": True,
+        "max_severity": "high",
+        "coverage": {"modules_total": 4, "modules_conclusive": 4, "is_complete": True},
+        "modules": {"ssl_tls": {"status": "completed", "detail": {"raw": "pesado"}}},
+        "findings_summary": {"critical": 0, "high": 1, "total": 1},
+        "findings": [{"module": "security_headers", "code": "HDR_HSTS_MISSING"}],
+    }
+    base.update(extra)
+    return base
 
 
 # --- Limites --------------------------------------------------------------------
@@ -119,6 +183,145 @@ class TestLimits(unittest.TestCase):
         self.assertIn("Starter", quota_message("starter", 1))
         self.assertIn("Agencia", quota_message("starter", 1))
         self.assertIn("25", quota_message("agencia", 25))
+
+    def test_mensaje_sobre_cuota(self):
+        texto = over_quota_message("business", 25, 1)
+        self.assertIn("25 dominios", texto)
+        self.assertIn("Business", texto)
+
+    def test_planes_con_reescaneo_coinciden_con_permissions_js(self):
+        import re
+        from pathlib import Path
+
+        self.assertEqual(RESCAN_PLANS, {"business", "agencia"})
+        js = Path(__file__).with_name("permissions.js").read_text(encoding="utf-8")
+        bloque = re.search(r"RESCAN_PLANS = Object\.freeze\(\[(.*?)\]\)", js, re.S)
+        self.assertIsNotNone(bloque, "RESCAN_PLANS no encontrado en permissions.js")
+        en_js = set(re.findall(r"\"(\w+)\"", bloque.group(1)))
+        self.assertEqual(en_js, set(RESCAN_PLANS))
+
+
+# --- Estado de un dominio -------------------------------------------------------
+
+
+class TestGetDomainStatus(unittest.TestCase):
+    def _status(self, store, uid, domain, plan):
+        with mock.patch.object(domain_registry, "init_firebase_admin", return_value=_Db(store)):
+            return get_domain_status(uid, domain, plan)
+
+    def test_dominio_registrado_con_sus_escaneos(self):
+        store = _domains("u1", "empresa.com", scan_count=3)
+        status = self._status(store, "u1", "  Empresa.COM ", "starter")
+        self.assertTrue(status.registered)
+        self.assertEqual(status.domain, "empresa.com")
+        self.assertEqual((status.count, status.limit, status.scan_count), (1, 1, 3))
+        self.assertEqual(status.plan, "starter")
+        self.assertFalse(status.over_quota)
+
+    def test_dominio_ajeno_no_registrado(self):
+        store = {**_domains("u1", "empresa.com"), **_domains("u2", "otra.com")}
+        status = self._status(store, "u1", "otra.com", "starter")
+        self.assertFalse(status.registered)
+        self.assertEqual(status.count, 1)
+        self.assertEqual(status.scan_count, 0)
+
+    def test_sobre_cuota_tras_bajar_de_plan(self):
+        store = _domains("msp", *(f"d{i}.com" for i in range(25)))
+        status = self._status(store, "msp", "d0.com", "business")
+        self.assertTrue(status.registered)
+        self.assertEqual((status.count, status.limit), (25, 1))
+        self.assertTrue(status.over_quota)
+
+    def test_scan_count_corrupto_cuenta_como_cero(self):
+        store = {"users/u1/domains/a.com": {"domain": "a.com", "scanCount": "muchos"}}
+        self.assertEqual(self._status(store, "u1", "a.com", "free").scan_count, 0)
+        store["users/u1/domains/a.com"]["scanCount"] = -4
+        self.assertEqual(self._status(store, "u1", "a.com", "free").scan_count, 0)
+
+    def test_uid_o_dominio_vacios(self):
+        with self.assertRaises(ValueError):
+            self._status({}, "", "a.com", "free")
+        with self.assertRaises(ValueError):
+            self._status({}, "u1", " ", "free")
+
+    def test_un_fallo_de_firestore_se_propaga(self):
+        with mock.patch.object(
+            domain_registry, "init_firebase_admin", side_effect=RuntimeError("ADC missing")
+        ):
+            with self.assertRaises(RuntimeError):
+                get_domain_status("u1", "a.com", "free")
+
+
+# --- Registro de escaneos desde el servidor ---------------------------------------
+
+
+class TestRecordScan(unittest.TestCase):
+    def _record(self, store, uid, domain, report):
+        db = _Db(store)
+        patches = (
+            mock.patch.object(domain_registry, "init_firebase_admin", return_value=db),
+            mock.patch.object(domain_registry.firestore, "Increment", _Increment),
+        )
+        with patches[0], patches[1]:
+            return db, record_scan(uid, domain, report)
+
+    def test_crea_el_historial_e_incrementa_scan_count(self):
+        store = _domains("u1", "empresa.com", scan_count=0)
+        db, record = self._record(store, "u1", "empresa.com", _report())
+
+        self.assertTrue(db.last_batch.committed)
+        self.assertEqual(record.scan_count, 1)
+        self.assertEqual(record.to_dict(), {"recorded": True, "scan_id": record.scan_id, "scan_count": 1})
+
+        summary = store["users/u1/domains/empresa.com"]
+        self.assertEqual(summary["scanCount"], 1)
+        self.assertEqual(summary["lastScore"], 61)
+        self.assertEqual(summary["lastMaxSeverity"], "high")
+        self.assertEqual(summary["lastScanId"], record.scan_id)
+        # El documento existente no se pisa: `domain` y demas se conservan.
+        self.assertEqual(summary["domain"], "empresa.com")
+
+        scan = store[f"users/u1/domains/empresa.com/scans/{record.scan_id}"]
+        self.assertEqual(scan["security_score"], 61)
+        self.assertEqual(scan["findings"][0]["code"], "HDR_HSTS_MISSING")
+        self.assertEqual(scan["recordedBy"], "api")
+        self.assertEqual(scan["uid"], "u1")
+        # Los detalles crudos de cada modulo no van al historial.
+        self.assertNotIn("modules", scan)
+
+    def test_cada_escaneo_suma_uno(self):
+        store = _domains("u1", "empresa.com", scan_count=4)
+        _, record = self._record(store, "u1", "empresa.com", _report())
+        self.assertEqual(record.scan_count, 5)
+        self.assertEqual(store["users/u1/domains/empresa.com"]["scanCount"], 5)
+
+    def test_respeta_el_scan_id_pedido(self):
+        store = _domains("u1", "empresa.com", scan_count=0)
+        _, record = self._record(store, "u1", "empresa.com", _report(scan_id="s-99"))
+        self.assertEqual(record.scan_id, "s-99")
+        self.assertIn("users/u1/domains/empresa.com/scans/s-99", store)
+
+    def test_dos_escaneos_sin_id_no_se_pisan(self):
+        store = _domains("u1", "empresa.com", scan_count=0)
+        _, primero = self._record(store, "u1", "empresa.com", _report())
+        _, segundo = self._record(store, "u1", "empresa.com", _report())
+        self.assertNotEqual(primero.scan_id, segundo.scan_id)
+        self.assertEqual(
+            len([p for p in store if p.startswith("users/u1/domains/empresa.com/scans/")]), 2
+        )
+
+    def test_uid_o_dominio_vacios(self):
+        with self.assertRaises(ValueError):
+            record_scan("", "a.com", _report())
+        with self.assertRaises(ValueError):
+            record_scan("u1", "", _report())
+
+    def test_un_fallo_de_firestore_se_propaga(self):
+        with mock.patch.object(
+            domain_registry, "init_firebase_admin", side_effect=RuntimeError("ADC missing")
+        ):
+            with self.assertRaises(RuntimeError):
+                record_scan("u1", "a.com", _report())
 
 
 # --- Cuerpo transaccional --------------------------------------------------------

@@ -363,6 +363,53 @@ class TestGetUserProfile(unittest.TestCase):
                 stripe_billing.get_user_profile("uid-1")
 
 
+class TestCreateBillingPortalSession(unittest.TestCase):
+    def _create(self, store, uid="uid-1", **portal_kwargs):
+        portal = mock.Mock(return_value={"url": "https://billing.stripe.com/p/session/x"})
+        portal.configure_mock(**portal_kwargs)
+        with mock.patch.object(stripe_billing, "configure_stripe"), \
+             mock.patch.object(stripe_billing, "init_firebase_admin", return_value=_FakeClient(store)), \
+             mock.patch.object(stripe_billing.stripe.billing_portal.Session, "create", portal):
+            result = stripe_billing.create_billing_portal_session(
+                uid=uid, return_url="https://app.example/dashboard.html"
+            )
+        return result, portal
+
+    def test_usa_el_cliente_de_stripe_guardado_por_el_webhook(self):
+        store = {"customers/uid-1": {"stripeId": "cus_123", "email": "pago@empresa.com"}}
+        result, portal = self._create(store)
+        self.assertEqual(result, {"url": "https://billing.stripe.com/p/session/x"})
+        portal.assert_called_once_with(
+            customer="cus_123", return_url="https://app.example/dashboard.html"
+        )
+
+    def test_sin_cliente_de_stripe_es_lookup_error(self):
+        for store in ({}, {"customers/uid-1": {"email": "x@y.z"}}, {"customers/uid-1": {"stripeId": "  "}}):
+            with self.subTest(store=store):
+                with mock.patch.object(stripe_billing, "configure_stripe"), \
+                     mock.patch.object(stripe_billing, "init_firebase_admin", return_value=_FakeClient(store)), \
+                     mock.patch.object(stripe_billing.stripe.billing_portal.Session, "create") as portal:
+                    with self.assertRaises(LookupError):
+                        stripe_billing.create_billing_portal_session(
+                            uid="uid-1", return_url="https://app.example/"
+                        )
+                portal.assert_not_called()
+
+    def test_sin_url_de_stripe_es_runtime_error(self):
+        store = {"customers/uid-1": {"stripeId": "cus_123"}}
+        with self.assertRaises(RuntimeError):
+            self._create(store, return_value={"id": "bps_1"})
+
+    def test_sin_clave_de_stripe_falla_antes_de_tocar_firestore(self):
+        with mock.patch.dict("os.environ", {"STRIPE_SECRET_KEY": ""}), \
+             mock.patch.object(stripe_billing, "init_firebase_admin") as init:
+            with self.assertRaises(RuntimeError):
+                stripe_billing.create_billing_portal_session(
+                    uid="uid-1", return_url="https://app.example/"
+                )
+        init.assert_not_called()
+
+
 class TestCreateCheckoutSession(unittest.TestCase):
     def test_vincula_uid_y_conserva_urls_dinamicas(self):
         with mock.patch.object(stripe_billing, "configure_stripe"), \

@@ -54,8 +54,19 @@ service cloud.firestore {
       // cuenta los dominios y aplica la cuota del plan en una transacción. Las
       // reglas no pueden contar documentos, así que `create` se cierra aquí y
       // el cliente solo lee y actualiza el resumen tras cada escaneo.
+      //
+      // `scanCount` decide si un plan free/starter ya gastó su escaneo inicial
+      // (lo comprueba POST /api/v1/scan). El cliente puede subirlo al adoptar
+      // el escaneo de la landing, pero nunca bajarlo ni borrarlo.
       match /domains/{domainId} {
-        allow read, update: if isOwner(uid);
+        allow read: if isOwner(uid);
+        allow update: if isOwner(uid)
+          && request.resource.data.scanCount is int
+          && request.resource.data.scanCount >= (
+               ('scanCount' in resource.data && resource.data.scanCount is int)
+                 ? resource.data.scanCount
+                 : 0
+             );
         allow create, delete: if false;
 
         match /scans/{scanId} {

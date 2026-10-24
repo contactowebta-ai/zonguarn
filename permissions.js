@@ -44,11 +44,42 @@ export function meetsRequiredPlan(userPlan, requiredPlan) {
   return planRank(userPlan) >= planRank(requiredPlan);
 }
 
+/**
+ * Planes que pueden volver a escanear un dominio ya escaneado. free y starter
+ * incluyen solo el escaneo inicial. Espejo de RESCAN_PLANS en domain_registry.py.
+ */
+export const RESCAN_PLANS = Object.freeze(["business", "agencia"]);
+
+export function canRescan(plan) {
+  return RESCAN_PLANS.includes(plan);
+}
+
+const ACTIVE_SUBSCRIPTION_STATUSES = Object.freeze(["active", "trialing"]);
+
+/**
+ * Plan efectivo a partir del documento users/{uid}.
+ *
+ * Validación defensiva, espejo de `_plan_grants_access` en main.py: "starter"
+ * lo asigna el webhook tras cobrar y deja `paidAt`. Un documento con plan
+ * starter sin esa evidencia (alta heredada, escritura manual) se trata como
+ * free en la interfaz; el servidor lo rechazaría igualmente.
+ */
+export function effectivePlan(data) {
+  const plan = String((data && data.plan) || "").trim().toLowerCase();
+  if (!plan) return DEFAULT_PLAN;
+  if (plan === "starter") {
+    const status = String((data && data.subscriptionStatus) || "").trim().toLowerCase();
+    const paid = Boolean(data && data.paidAt) || ACTIVE_SUBSCRIPTION_STATUSES.includes(status);
+    if (!paid) return DEFAULT_PLAN;
+  }
+  return plan;
+}
+
 export async function fetchUserPlan(uid) {
   if (!uid) return DEFAULT_PLAN;
   const snap = await getDoc(doc(getDb(), "users", uid));
   if (!snap.exists()) return DEFAULT_PLAN;
-  return snap.data().plan || DEFAULT_PLAN;
+  return effectivePlan(snap.data());
 }
 
 export async function fetchUserAccess(user) {

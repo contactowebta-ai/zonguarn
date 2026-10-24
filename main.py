@@ -63,11 +63,20 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from ai_translator import TranslationSource, translate_findings_to_business_async
 from core_types import Finding, Severity, normalize_domain
-from domain_registry import DomainQuotaExceeded, register_domain
+from domain_registry import (
+    RESCAN_PLANS,
+    DomainQuotaExceeded,
+    DomainStatus,
+    get_domain_status,
+    over_quota_message,
+    record_scan,
+    register_domain,
+)
 from orchestrator import DomainScanReport, scan_domain_async
 from pdf_generator import generate_executive_pdf
 from stripe_billing import (
     apply_stripe_event,
+    create_billing_portal_session,
     create_checkout_session,
     get_user_profile,
     init_firebase_admin,
@@ -368,6 +377,28 @@ class CheckoutSessionRequest(BaseModel):
 class CheckoutSessionResponse(BaseModel):
     sessionId: str
     url: str = ""
+
+
+class BillingPortalRequest(BaseModel):
+    """Adónde vuelve el usuario al salir del Customer Portal de Stripe."""
+
+    return_url: str = Field(
+        min_length=1,
+        validation_alias=AliasChoices("return_url", "returnUrl"),
+        examples=["https://app.zonguarn.com/dashboard.html"],
+    )
+
+    @field_validator("return_url")
+    @classmethod
+    def _solo_http(cls, raw: str) -> str:
+        value = raw.strip()
+        if not value.lower().startswith(("https://", "http://")):
+            raise ValueError("return_url debe ser una URL http(s) absoluta")
+        return value
+
+
+class BillingPortalResponse(BaseModel):
+    url: str = Field(description="URL de un solo uso del portal de Stripe.")
 
 
 # ---------------------------------------------------------------------------
@@ -912,13 +943,29 @@ async def _enforce_scan_rate_limit(request: Request) -> None:
     responses={
         200: {"content": {"application/json": {"example": _SCAN_EXAMPLE}}},
         400: {"model": ErrorResponse, "description": "Dominio vacio o mal formado."},
+        401: {"model": ErrorResponse, "description": "Bearer presente pero inválido."},
+        403: {
+            "model": ErrorResponse,
+            "description": "Dominio no registrado o re-escaneo no incluido en el plan.",
+        },
         429: {"model": ErrorResponse, "description": "Límite por IP excedido."},
         500: {"model": ErrorResponse, "description": "Error interno del motor."},
+        503: {"model": ErrorResponse, "description": "Firestore no disponible."},
         504: {"model": ErrorResponse, "description": "El escaneo excedio el tiempo maximo."},
     },
 )
 async def scan(request: Request, payload: ScanRequest) -> dict[str, Any]:
     """Ejecuta los cuatro modulos de escaneo sobre un dominio.
+
+    Dos modos:
+
+    - Sin `Authorization`: pre-auditoria anonima de la landing. Solo la frena
+      el limite por IP y no deja rastro en ninguna cuenta.
+    - Con Bearer de Firebase: escaneo del panel. El dominio debe estar dado de
+      alta en `users/{uid}/domains`, la cuenta no puede exceder su cuota y, si
+      el dominio ya tiene un escaneo, el plan debe permitir re-escaneos
+      (business/agencia con suscripcion vigente). El resultado se registra en
+      el historial del dominio desde el servidor y se devuelve en `history`.
 
     El escaneo es sincrono: la respuesta llega cuando termina, tipicamente en
     unos segundos y como maximo unas decenas. Para volumen alto o para escaneos
@@ -927,6 +974,12 @@ async def scan(request: Request, payload: ScanRequest) -> dict[str, Any]:
     suficiente para la Fase 1.
     """
     await _enforce_scan_rate_limit(request)
+
+    scan_owner: tuple[str, DomainStatus] | None = None
+    decoded = await _optional_firebase_user(request)
+    if decoded is not None:
+        scan_owner = await _authorize_user_scan(str(decoded["uid"]), payload.domain)
+
     semaphore: asyncio.Semaphore = request.app.state.scan_semaphore
 
     async with semaphore:
@@ -971,7 +1024,149 @@ async def scan(request: Request, payload: ScanRequest) -> dict[str, Any]:
         report.is_complete,
         report.duration_ms,
     )
-    return report.to_dict(include_details=payload.include_details)
+    result = report.to_dict(include_details=payload.include_details)
+    if scan_owner is not None:
+        uid, status_before = scan_owner
+        result["history"] = await _record_user_scan(uid, status_before, report.to_dict())
+    return result
+
+
+async def _optional_firebase_user(request: Request) -> dict[str, Any] | None:
+    """Sesion de Firebase si la peticion trae `Authorization`; None si no.
+
+    Un Bearer presente pero invalido es 401, no un escaneo anonimo: el panel
+    debe enterarse de que su sesion caduco en vez de obtener un resultado que
+    no quedara registrado.
+    """
+    header = request.headers.get("authorization") or request.headers.get("Authorization") or ""
+    if not header.strip():
+        return None
+    return await _authenticated_firebase_user(request, "Sesión inválida.")
+
+
+async def _profile_or_503(uid: str, *, context: str) -> dict[str, Any] | None:
+    try:
+        return await asyncio.to_thread(get_user_profile, uid)
+    except Exception as exc:
+        logger.error("%s: no se pudo leer el plan uid=%s: %s", context, uid, exc, exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="No se pudo verificar el plan.",
+        ) from exc
+
+
+async def _domain_status_or_503(uid: str, domain: str, plan: str, *, context: str) -> DomainStatus:
+    try:
+        return await asyncio.to_thread(get_domain_status, uid, domain, plan)
+    except Exception as exc:
+        logger.error(
+            "%s: no se pudo leer users/%s/domains/%s: %s", context, uid, domain, exc, exc_info=True
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="No se pudo verificar el dominio.",
+        ) from exc
+
+
+def _plan_of(profile: dict[str, Any] | None) -> str:
+    return str((profile or {}).get("plan") or "").strip().lower()
+
+
+def _rescan_allowed(profile: dict[str, Any] | None) -> bool:
+    """Solo business/agencia con suscripcion vigente pueden re-escanear."""
+    return _plan_of(profile) in RESCAN_PLANS and _plan_grants_access(profile)
+
+
+def _check_domain_belongs(domain_status: DomainStatus, *, action: str) -> None:
+    """403 si el dominio no esta dado de alta o la cuenta excede su cuota."""
+    if not domain_status.registered:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                f"El dominio {domain_status.domain} no está registrado en tu cuenta. "
+                f"Añádelo en Mis dominios antes de {action}."
+            ),
+        )
+    if domain_status.over_quota:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=over_quota_message(
+                domain_status.plan, domain_status.count, domain_status.limit
+            ),
+        )
+
+
+async def _require_registered_domain(
+    uid: str,
+    domain: str,
+    profile: dict[str, Any] | None,
+    *,
+    action: str,
+) -> DomainStatus:
+    """Barrera comun de /translate y /report/pdf.
+
+    Cierra el atajo de pedir traducciones o PDFs de dominios ajenos: solo se
+    aceptan dominios registrados en la cuenta y solo si esta no excede la
+    cuota de su plan.
+    """
+    domain_status = await _domain_status_or_503(uid, domain, _plan_of(profile), context=action)
+    try:
+        _check_domain_belongs(domain_status, action=action)
+    except HTTPException:
+        logger.info(
+            "Dominio rechazado para %s: uid=%s dominio=%s registrado=%s cuota=%d/%d",
+            action,
+            uid,
+            domain,
+            domain_status.registered,
+            domain_status.count,
+            domain_status.limit,
+        )
+        raise
+    return domain_status
+
+
+async def _authorize_user_scan(uid: str, domain: str) -> tuple[str, DomainStatus]:
+    """Autoriza un escaneo del panel antes de gastar recursos del motor."""
+    profile = await _profile_or_503(uid, context="scan")
+    domain_status = await _domain_status_or_503(uid, domain, _plan_of(profile), context="scan")
+    _check_domain_belongs(domain_status, action="escanearlo")
+
+    if domain_status.scan_count >= 1 and not _rescan_allowed(profile):
+        logger.info(
+            "Re-escaneo denegado uid=%s dominio=%s plan=%s escaneos=%d",
+            uid,
+            domain,
+            domain_status.plan,
+            domain_status.scan_count,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                f"El escaneo inicial de {domain} ya se realizó. "
+                "El re-escaneo requiere un plan Business o Agencia activo."
+            ),
+        )
+    return uid, domain_status
+
+
+async def _record_user_scan(
+    uid: str, status_before: DomainStatus, report: dict[str, Any]
+) -> dict[str, Any]:
+    """Registra el escaneo en el historial. Si Firestore falla, el usuario
+    conserva el resultado y la respuesta lo declara con `recorded: false`."""
+    try:
+        record = await asyncio.to_thread(record_scan, uid, status_before.domain, report)
+    except Exception as exc:
+        logger.error(
+            "scan: no se pudo registrar el escaneo de %s para uid=%s: %s",
+            status_before.domain,
+            uid,
+            exc,
+            exc_info=True,
+        )
+        return {"recorded": False, "scan_id": None, "scan_count": status_before.scan_count}
+    return record.to_dict()
 
 
 def _translation_json(item: Any) -> dict[str, Any]:
@@ -1118,7 +1313,10 @@ async def _translate_payload(
     responses={
         400: {"model": ErrorResponse, "description": "Payload invalido."},
         401: {"model": ErrorResponse, "description": "Sin sesión de Firebase."},
-        403: {"model": ErrorResponse, "description": "Plan no activo."},
+        403: {
+            "model": ErrorResponse,
+            "description": "Plan no activo, dominio no registrado o cuota excedida.",
+        },
         503: {"model": ErrorResponse, "description": "Firestore no disponible."},
         500: {"model": ErrorResponse, "description": "Error interno de traduccion."},
     },
@@ -1126,8 +1324,13 @@ async def _translate_payload(
 async def translate(
     request: Request, payload: TranslateRequest
 ) -> list[dict[str, Any]]:
-    """Combina traducciones cacheadas con una unica llamada para los misses."""
-    await _require_active_plan(request)
+    """Combina traducciones cacheadas con una unica llamada para los misses.
+
+    Solo se traducen hallazgos de un dominio registrado en la cuenta: la IA
+    es parte del producto de pago y no debe servir para dominios ajenos.
+    """
+    uid, profile = await _require_active_plan(request)
+    await _require_registered_domain(uid, payload.domain, profile, action="traducir hallazgos")
     return await _translate_payload(request, payload)
 
 
@@ -1199,11 +1402,12 @@ async def _require_active_plan(
     request: Request,
     *,
     action: str = "traducir hallazgos",
-) -> dict[str, Any]:
+) -> tuple[str, dict[str, Any]]:
     """Exige sesión de Firebase y un plan de pago vigente en Firestore.
 
     Misma barrera para /translate y /report/pdf: 401 sin token, 503 si no se
-    pudo leer el perfil y 403 cuando el plan no otorga acceso.
+    pudo leer el perfil y 403 cuando el plan no otorga acceso. Devuelve
+    `(uid, perfil)` para que el llamador siga comprobando el dominio.
     """
     decoded = await _authenticated_firebase_user(
         request,
@@ -1236,7 +1440,7 @@ async def _require_active_plan(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"Se requiere un plan activo (Starter, Business o Agencia) para {action}.",
         )
-    return profile or {}
+    return uid, (profile or {})
 
 
 @app.post(
@@ -1247,7 +1451,10 @@ async def _require_active_plan(
         200: {"content": {"application/pdf": {}}},
         400: {"model": ErrorResponse, "description": "Reporte inválido."},
         401: {"model": ErrorResponse, "description": "Sin sesión de Firebase."},
-        403: {"model": ErrorResponse, "description": "Plan no activo."},
+        403: {
+            "model": ErrorResponse,
+            "description": "Plan no activo, dominio no registrado o cuota excedida.",
+        },
         503: {"model": ErrorResponse, "description": "Motor PDF o Firestore no disponibles."},
     },
 )
@@ -1255,9 +1462,13 @@ async def report_pdf(request: Request, payload: PdfReportRequest) -> Response:
     """Traduce hallazgos confirmados y genera el PDF sin ejecutar otro escaneo.
 
     Misma barrera que /translate: el PDF incluye la traducción IA, así que un
-    plan free no puede obtenerlo por esta vía indirecta.
+    plan free no puede obtenerlo por esta vía indirecta, y el dominio debe ser
+    uno de los registrados en la cuenta.
     """
-    await _require_active_plan(request, action="generar el reporte PDF")
+    uid, profile = await _require_active_plan(request, action="generar el reporte PDF")
+    await _require_registered_domain(
+        uid, payload.domain, profile, action="generar el reporte PDF"
+    )
     translations = await _translate_payload(request, payload)
     report_data = {
         "domain": payload.domain,
@@ -1490,6 +1701,49 @@ async def checkout_session(
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Stripe no está configurado en el servidor.",
+        ) from exc
+
+
+@app.post(
+    f"{API_PREFIX}/billing/portal",
+    summary="Abre el portal de facturación de Stripe del usuario",
+    response_model=BillingPortalResponse,
+    responses={
+        400: {"model": ErrorResponse, "description": "return_url inválida."},
+        401: {"model": ErrorResponse, "description": "Sin sesión de Firebase."},
+        404: {"model": ErrorResponse, "description": "La cuenta no tiene cliente de Stripe."},
+        503: {"model": ErrorResponse, "description": "Stripe o Firestore no disponibles."},
+    },
+)
+async def billing_portal(request: Request, payload: BillingPortalRequest) -> dict[str, str]:
+    """Devuelve una URL de un solo uso al Customer Portal.
+
+    El cliente de Stripe se resuelve en el servidor desde `customers/{uid}`;
+    el navegador solo aporta la sesión de Firebase y la URL de retorno.
+    """
+    decoded = await _authenticated_firebase_user(
+        request, "Inicie sesión para gestionar su suscripción."
+    )
+    uid = str(decoded["uid"])
+    try:
+        return await asyncio.to_thread(
+            create_billing_portal_session, uid=uid, return_url=payload.return_url
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        logger.error("Portal de facturación no disponible: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Stripe no está configurado en el servidor.",
+        ) from exc
+    except Exception as exc:
+        logger.error("Portal de facturación falló para uid=%s: %s", uid, exc, exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="No se pudo abrir el portal de facturación. Intente de nuevo.",
         ) from exc
 
 

@@ -473,6 +473,46 @@ def create_checkout_session(
     return {"sessionId": str(session_id), "url": str(session_url or "")}
 
 
+def _stripe_customer_id(db: Any, uid: str) -> str | None:
+    """`customers/{uid}.stripeId`, que graba el webhook al confirmar un cobro."""
+    snap = db.collection("customers").document(uid).get()
+    if not snap.exists:
+        return None
+    stripe_id = str((snap.to_dict() or {}).get("stripeId") or "").strip()
+    return stripe_id or None
+
+
+def create_billing_portal_session(*, uid: str, return_url: str) -> dict[str, str]:
+    """Abre el Customer Portal de Stripe para el cliente ligado a `uid`.
+
+    El portal lo gestiona Stripe (cambiar tarjeta, cancelar, facturas); aquí
+    solo se resuelve a qué cliente pertenece la sesión. Nunca se acepta un
+    `customer` del cliente: se lee de Firestore con el Admin SDK.
+
+    Raises:
+        LookupError: la cuenta no tiene cliente de Stripe (nunca pagó o el
+            webhook no llegó a grabarlo).
+        RuntimeError: Stripe no está configurado o no devolvió URL.
+    """
+    uid = str(uid or "").strip()
+    if not uid:
+        raise ValueError("uid obligatorio")
+    configure_stripe()
+    db = init_firebase_admin()
+    customer_id = _stripe_customer_id(db, uid)
+    if not customer_id:
+        raise LookupError("No hay facturación de Stripe asociada a esta cuenta.")
+
+    session = stripe.billing_portal.Session.create(
+        customer=customer_id,
+        return_url=return_url,
+    )
+    url = session.get("url") if isinstance(session, dict) else getattr(session, "url", "")
+    if not url:
+        raise RuntimeError("Stripe no devolvió la URL del portal de facturación.")
+    return {"url": str(url)}
+
+
 def verify_firebase_id_token(token: str) -> dict[str, Any]:
     init_firebase_admin()
     return firebase_auth.verify_id_token(token)
