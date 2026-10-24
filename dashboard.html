@@ -260,12 +260,9 @@
     doc,
     getDoc,
     getDocs,
-    increment,
     limit,
     orderBy,
     query,
-    serverTimestamp,
-    setDoc,
   } from 'https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js';
   import { getDb, getFirebaseAuth, signOutCurrentUser } from './auth-client.js';
   import { applyPlanGates, canRescan as planCanRescan, domainLimitFor, initPlanAccess } from './permissions.js';
@@ -273,6 +270,7 @@
   const SCAN_ENDPOINT = '/api/v1/scan';
   const DOMAINS_ENDPOINT = '/api/v1/domains';
   const BILLING_PORTAL_ENDPOINT = '/api/v1/billing/portal';
+  const adoptScanUrl = (domain) => `${DOMAINS_ENDPOINT}/${encodeURIComponent(domain)}/adopt-scan`;
   const SCAN_COLLECTION = 'escaneos';
   // Escaneo hecho en la landing antes de registrarse/pagar. index.html lo deja
   // en sessionStorage al pulsar "Desbloquear"; aquí se consume una sola vez.
@@ -361,7 +359,6 @@
       scanned_at: report.scanned_at || new Date().toISOString(),
       max_severity: report.max_severity || null,
       coverage: report.coverage || null,
-      updatedAt: serverTimestamp(),
     };
   }
 
@@ -534,45 +531,8 @@
     return result;
   }
 
-  /* Historial: un documento inmutable por escaneo y un resumen por dominio.
-     El resumen se actualiza con merge sobre el documento que creó la API:
-     sin ese documento el `update` sería un `create` y las reglas lo negarían. */
-  async function persistDomainHistory(uid, payload, report) {
-    const domain = payload.domain;
-    if (!domain) return;
-
-    await ensureDomainRegistered(domain);
-
-    const scanRef = report.scan_id
-      ? doc(scansCollection(uid, domain), String(report.scan_id))
-      : doc(scansCollection(uid, domain));
-    await setDoc(scanRef, payload);
-
-    const summary = {
-      domain,
-      lastScanId: scanRef.id,
-      lastScore: payload.security_score,
-      lastScoreAvailable: payload.score_available,
-      lastMaxSeverity: payload.max_severity,
-      lastFindingsSummary: payload.findings_summary,
-      lastScanAt: serverTimestamp(),
-      scanCount: increment(1),
-      updatedAt: serverTimestamp(),
-    };
-    await setDoc(domainDocRef(uid, domain), summary, { merge: true });
-
-    const previous = domainCache.find((item) => item.id === domain);
-    upsertDomainCache({
-      ...summary,
-      id: domain,
-      lastScanAt: new Date(),
-      scanCount: ((previous && previous.scanCount) || 0) + 1,
-    });
-    renderDomains();
-  }
-
-  /* Escaneo autenticado: el servidor ya escribió scans/{id} y el resumen
-     (incluido scanCount). Aquí solo se refleja en la caché local. */
+  /* Escaneo autenticado o adoptado: el servidor ya escribió scans/{id} y el
+     resumen. Aquí solo se refleja en la caché local. */
   function adoptServerHistory(payload, history) {
     const domain = payload.domain;
     if (!domain || !history) return;
@@ -590,35 +550,43 @@
     renderDomains();
   }
 
+  /* Adopta el reporte de la landing vía API. Las reglas niegan write en
+     domains/ y scans/: esta es la única forma de persistirlo. */
+  async function adoptPendingViaApi(domain, report) {
+    const user = getFirebaseAuth().currentUser;
+    if (!user) throw new Error('Sesión no disponible. Vuelva a iniciar sesión.');
+    const idToken = await user.getIdToken();
+    const response = await fetch(adoptScanUrl(domain), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({ report }),
+    });
+    const payload = await response.json().catch(() => null);
+    if (!response.ok) {
+      const detail = (payload && payload.detail) || `El servidor respondió ${response.status}.`;
+      const error = new Error(detail);
+      error.status = response.status;
+      error.payload = payload;
+      if (response.status === 403) {
+        const quota = new DomainQuotaError(detail, 403, payload);
+        throw quota;
+      }
+      throw error;
+    }
+    return payload;
+  }
+
   async function persistScan(uid, report, { history = true } = {}) {
     if (!uid || !report) return;
     const payload = reportForStorage(report, uid);
     const serverHistory = report.history && report.history.recorded ? report.history : null;
-    let historyTask;
-    if (!history) {
-      historyTask = Promise.resolve();
-    } else if (serverHistory) {
-      historyTask = Promise.resolve().then(() => adoptServerHistory(payload, serverHistory));
-    } else {
-      // Escaneo anónimo adoptado desde la landing (o el servidor no pudo
-      // registrar): el cliente escribe el historial, como siempre pudo.
-      historyTask = persistDomainHistory(uid, payload, report);
+    if (history && serverHistory) {
+      adoptServerHistory(payload, serverHistory);
     }
-    const results = await Promise.allSettled([
-      setDoc(scanDocRef(uid), payload),
-      setDoc(doc(getDb(), 'users', uid), { lastScan: payload }, { merge: true }),
-      historyTask,
-    ]);
-    results.forEach((result, index) => {
-      if (result.status !== 'rejected') return;
-      const target = ['escaneos', 'users.lastScan', 'domains/scans'][index];
-      console.error(`Error al guardar el escaneo (${target}):`, result.reason);
-      // Un rechazo de cuota del servidor sí merece aviso: el escaneo se ve en
-      // pantalla pero no quedará en "Mis dominios".
-      if (result.reason instanceof DomainQuotaError) {
-        showDomainError(result.reason.message);
-      }
-    });
   }
 
   /* Último escaneo registrado de un dominio concreto, desde su historial. */
@@ -683,7 +651,7 @@
   function adoptPendingScan(report) {
     const domain = String(report.domain || '').trim();
     if (domain) input.value = domain;
-    renderResults(report, domain, { persist: true });
+    renderResults(report, domain, { persist: true, history: true });
   }
 
   function gravityClass(count) {
@@ -871,7 +839,7 @@
     return cell;
   }
 
-  function renderResults(report, domain, { persist = true, history = true } = {}) {
+  function renderResults(report, domain, { persist = false, history = true } = {}) {
     const score = report.score_available ? report.security_score : null;
     const counts = Object.assign(
       { critical: 0, high: 0, medium: 0, total: 0 },
@@ -1098,16 +1066,6 @@
     statusNode.textContent = '';
     try {
       const idToken = await user.getIdToken();
-      const findings = (Array.isArray(lastReport.findings) ? lastReport.findings : [])
-        .map((finding) => ({
-          finding_code: finding.finding_code || finding.code || '',
-          module: finding.module || 'unknown',
-          severity: finding.severity || 'info',
-          title: finding.title || finding.finding_code || finding.code || 'Hallazgo',
-          evidence: finding.evidence || {},
-          owasp_reference: finding.owasp_reference || '',
-        }))
-        .filter((finding) => finding.finding_code);
       const response = await fetch('/api/v1/report/pdf', {
         method: 'POST',
         headers: {
@@ -1117,13 +1075,6 @@
         },
         body: JSON.stringify({
           domain: lastReport.domain || lastDomain,
-          security_score: lastReport.score_available === false
-            ? null
-            : lastReport.security_score,
-          tenant_id: lastReport.tenant_id || null,
-          domain_id: lastReport.domain_id || null,
-          scan_id: lastReport.scan_id || null,
-          findings,
         }),
       });
       if (!response.ok) {
@@ -1216,16 +1167,21 @@
     // Dominio ya escaneado y plan sin re-escaneo: se muestra y se guarda como
     // "último escaneo" del usuario, pero no entra en el historial del dominio.
     if (rescanBlocked(domain)) {
-      renderResults(report, domain, { persist: true, history: false });
+      renderResults(report, domain, { persist: false });
       showDomainError(rescanMessage(domain));
       return;
     }
     try {
       await ensureDomainRegistered(domain);
+      const history = await adoptPendingViaApi(domain, report);
+      report.history = history;
     } catch (error) {
-      console.error('No se pudo registrar el dominio pendiente:', error);
+      console.error('No se pudo adoptar el escaneo pendiente:', error);
       renderResults(report, domain, { persist: false });
-      showDomainError(error.message || 'No se pudo registrar el dominio.');
+      showDomainError(error.message || 'No se pudo guardar el escaneo.');
+      if (error.status === 403) {
+        loadDomains(currentUid).then(renderDomains).catch(() => {});
+      }
       return;
     }
     adoptPendingScan(report);

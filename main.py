@@ -67,7 +67,10 @@ from domain_registry import (
     RESCAN_PLANS,
     DomainQuotaExceeded,
     DomainStatus,
+    ScanAlreadyRecorded,
+    adopt_scan,
     get_domain_status,
+    get_latest_scan,
     over_quota_message,
     record_scan,
     register_domain,
@@ -312,11 +315,16 @@ class FindingTranslationRequest(BaseModel):
 
 
 class TranslateRequest(BaseModel):
-    """Hallazgos del motor que deben traducirse sin ejecutar otro escaneo."""
+    """Pide la traduccion del ultimo escaneo registrado del dominio.
+
+    Los hallazgos del cuerpo se ignoran: /translate y /report/pdf leen el
+    ultimo documento de `scans/` escrito por la API. El cliente solo identifica
+    el dominio (y, opcionalmente, un `scan_id` que hoy no se usa como fuente).
+    """
 
     domain: str = Field(min_length=1, examples=["ejemplo.com"])
     security_score: int | None = Field(default=None, ge=0, le=100)
-    findings: list[FindingTranslationRequest] = Field(min_length=1, max_length=100)
+    findings: list[FindingTranslationRequest] = Field(default_factory=list, max_length=100)
     tenant_id: str | None = None
     domain_id: str | None = None
     scan_id: str | None = None
@@ -329,11 +337,15 @@ class TranslateRequest(BaseModel):
 
 
 class PdfReportRequest(TranslateRequest):
-    """Reporte confirmado que se traducirá y renderizará como PDF."""
+    """Identifica el dominio cuyo ultimo escaneo se renderizara como PDF."""
 
-    findings: list[FindingTranslationRequest] = Field(
-        default_factory=list,
-        max_length=100,
+
+class AdoptScanRequest(BaseModel):
+    """Reporte de la landing que se adopta como escaneo inicial del dominio."""
+
+    report: dict[str, Any] = Field(
+        ...,
+        description="Payload que index.html dejo en sessionStorage (zonguarn.pendingScan.report).",
     )
 
 
@@ -342,6 +354,10 @@ class BusinessTranslationResponse(BaseModel):
     titulo_amigable: str
     impacto_negocio: str
     plan_de_accion: list[str]
+    severity: str | None = None
+    titulo_tecnico: str | None = None
+    modules: list[str] = Field(default_factory=list)
+    owasp_reference: str | None = None
 
 
 class ErrorResponse(BaseModel):
@@ -1170,12 +1186,22 @@ async def _record_user_scan(
 
 
 def _translation_json(item: Any) -> dict[str, Any]:
-    """Proyecta una traduccion al contrato cacheable del endpoint."""
+    """Proyecta una traduccion al contrato cacheable del endpoint.
+
+    Conserva los campos del motor (`severity`, `owasp_reference`, `modules`,
+    `titulo_tecnico`) para que el PDF pinte el borde por severidad y la
+    referencia OWASP. El LLM no los redacta: vienen de `TranslatedFinding`.
+    """
+    severity = item.severity
     return {
         "finding_code": item.finding_code,
         "titulo_amigable": item.titulo_amigable,
         "impacto_negocio": item.impacto_negocio,
         "plan_de_accion": list(item.plan_de_accion),
+        "severity": getattr(severity, "value", severity),
+        "titulo_tecnico": item.titulo_tecnico,
+        "modules": list(item.modules or []),
+        "owasp_reference": item.owasp_reference,
     }
 
 
@@ -1229,6 +1255,122 @@ def _translation_cache_set(key: str, value: dict[str, Any]) -> None:
     TRANSLATION_CACHE[key] = value
     while len(TRANSLATION_CACHE) > TRANSLATION_CACHE_MAX_SIZE:
         TRANSLATION_CACHE.popitem(last=False)
+
+
+def _parse_scanned_at(value: Any) -> datetime:
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+    iso = getattr(value, "isoformat", None)
+    if callable(iso):
+        try:
+            value = iso()
+        except TypeError:
+            pass
+    text = str(value or "").strip()
+    if text:
+        try:
+            parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+            return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+        except ValueError:
+            pass
+    return datetime.now(timezone.utc)
+
+
+def _finding_from_stored(raw: dict[str, Any]) -> tuple[str, Finding] | None:
+    """Reconstruye un hallazgo del historial. Descarta filas sin codigo."""
+    code = str(raw.get("finding_code") or raw.get("code") or "").strip()
+    if not code:
+        return None
+    module = str(raw.get("module") or "unknown").strip() or "unknown"
+    title = str(raw.get("title") or code).strip() or code
+    evidence = raw.get("evidence") if isinstance(raw.get("evidence"), dict) else {}
+    try:
+        severity = Severity(str(raw.get("severity") or "info").strip().lower())
+    except ValueError:
+        severity = Severity.INFO
+    return module, Finding(
+        code=code,
+        severity=severity,
+        title=title,
+        evidence=evidence,
+        owasp_reference=str(raw.get("owasp_reference") or ""),
+    )
+
+
+def _stored_scan_to_payload(domain: str, stored: dict[str, Any]) -> TranslateRequest:
+    """Convierte el documento de Firestore en el contrato interno de traduccion.
+
+    Ignora cualquier lista de hallazgos que el cliente hubiera enviado: la
+    unica fuente es `scans/{id}` escrito por la API (`recordedBy: api`).
+    """
+    findings: list[FindingTranslationRequest] = []
+    raw_findings = stored.get("findings") if isinstance(stored.get("findings"), list) else []
+    for item in raw_findings:
+        if not isinstance(item, dict):
+            continue
+        parsed = _finding_from_stored(item)
+        if parsed is None:
+            continue
+        module, finding = parsed
+        findings.append(
+            FindingTranslationRequest(
+                finding_code=finding.code,
+                module=module,
+                severity=finding.severity,
+                title=finding.title,
+                evidence=finding.evidence,
+                owasp_reference=finding.owasp_reference,
+            )
+        )
+    score = stored.get("security_score")
+    if stored.get("score_available") is False:
+        score = None
+    return TranslateRequest(
+        domain=domain,
+        security_score=score if isinstance(score, int) else None,
+        findings=findings,
+        tenant_id=stored.get("tenant_id"),
+        domain_id=stored.get("domain_id"),
+        scan_id=stored.get("scan_id"),
+    )
+
+
+def _agency_brand(profile: dict[str, Any] | None) -> dict[str, str]:
+    """Marca blanca solo para Agencia. Cualquier otro plan recibe Zonguarn."""
+    data = profile or {}
+    if str(data.get("plan") or "").strip().lower() != "agencia":
+        return {"brand_name": "Zonguarn", "brand_logo_url": ""}
+    name = str(data.get("brand_name") or "").strip()
+    logo = str(data.get("brand_logo_url") or "").strip()
+    if logo and not logo.lower().startswith(("https://", "http://", "data:image/")):
+        logo = ""
+    return {
+        "brand_name": name or "Zonguarn",
+        "brand_logo_url": logo,
+    }
+
+
+async def _latest_scan_or_404(uid: str, domain: str) -> dict[str, Any]:
+    try:
+        stored = await asyncio.to_thread(get_latest_scan, uid, domain)
+    except Exception as exc:
+        logger.error(
+            "No se pudo leer el ultimo escaneo de %s para uid=%s: %s",
+            domain,
+            uid,
+            exc,
+            exc_info=True,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="No se pudo leer el historial del dominio.",
+        ) from exc
+    if not stored:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"No hay un escaneo registrado para {domain}.",
+        )
+    return stored
 
 
 def _translation_report(
@@ -1317,6 +1459,7 @@ async def _translate_payload(
             "model": ErrorResponse,
             "description": "Plan no activo, dominio no registrado o cuota excedida.",
         },
+        404: {"model": ErrorResponse, "description": "El dominio no tiene escaneos registrados."},
         503: {"model": ErrorResponse, "description": "Firestore no disponible."},
         500: {"model": ErrorResponse, "description": "Error interno de traduccion."},
     },
@@ -1326,12 +1469,13 @@ async def translate(
 ) -> list[dict[str, Any]]:
     """Combina traducciones cacheadas con una unica llamada para los misses.
 
-    Solo se traducen hallazgos de un dominio registrado en la cuenta: la IA
-    es parte del producto de pago y no debe servir para dominios ajenos.
+    Los hallazgos del cuerpo se descartan. Solo se traduce el ultimo escaneo
+    de `users/{uid}/domains/{domain}/scans` escrito por la API.
     """
     uid, profile = await _require_active_plan(request)
     await _require_registered_domain(uid, payload.domain, profile, action="traducir hallazgos")
-    return await _translate_payload(request, payload)
+    stored = await _latest_scan_or_404(uid, payload.domain)
+    return await _translate_payload(request, _stored_scan_to_payload(payload.domain, stored))
 
 
 def _bearer_token(request: Request, detail: str = "Inicie sesión.") -> str:
@@ -1455,30 +1599,37 @@ async def _require_active_plan(
             "model": ErrorResponse,
             "description": "Plan no activo, dominio no registrado o cuota excedida.",
         },
+        404: {"model": ErrorResponse, "description": "El dominio no tiene escaneos registrados."},
         503: {"model": ErrorResponse, "description": "Motor PDF o Firestore no disponibles."},
     },
 )
 async def report_pdf(request: Request, payload: PdfReportRequest) -> Response:
-    """Traduce hallazgos confirmados y genera el PDF sin ejecutar otro escaneo.
+    """Traduce el ultimo escaneo registrado y genera el PDF.
 
-    Misma barrera que /translate: el PDF incluye la traducción IA, así que un
-    plan free no puede obtenerlo por esta vía indirecta, y el dominio debe ser
-    uno de los registrados en la cuenta.
+    Misma barrera que /translate: el PDF incluye la traducción IA, el dominio
+    debe ser de la cuenta y los hallazgos se leen de Firestore, no del cuerpo.
+    Agencia inyecta `brand_name` y `brand_logo_url` del perfil.
     """
     uid, profile = await _require_active_plan(request, action="generar el reporte PDF")
     await _require_registered_domain(
         uid, payload.domain, profile, action="generar el reporte PDF"
     )
-    translations = await _translate_payload(request, payload)
+    stored = await _latest_scan_or_404(uid, payload.domain)
+    source = _stored_scan_to_payload(payload.domain, stored)
+    translations = await _translate_payload(request, source)
+    brand = _agency_brand(profile)
     report_data = {
         "domain": payload.domain,
-        "security_score": payload.security_score,
-        "tenant_id": payload.tenant_id,
-        "domain_id": payload.domain_id,
-        "scan_id": payload.scan_id,
-        "findings": [
-            item.model_dump(by_alias=False) for item in payload.findings
-        ],
+        "security_score": source.security_score,
+        "tenant_id": source.tenant_id,
+        "domain_id": source.domain_id,
+        "scan_id": source.scan_id or stored.get("scan_id"),
+        "scanned_at": stored.get("scanned_at"),
+        "coverage": stored.get("coverage") or {},
+        "findings_summary": stored.get("findings_summary") or {},
+        "findings": [item.model_dump(by_alias=False) for item in source.findings],
+        "brand_name": brand["brand_name"],
+        "brand_logo_url": brand["brand_logo_url"],
     }
 
     try:
@@ -1645,6 +1796,79 @@ async def create_domain(
     response.status_code = (
         status.HTTP_201_CREATED if result.created else status.HTTP_200_OK
     )
+    return result.to_dict()
+
+
+@app.post(
+    f"{API_PREFIX}/domains/{{domain}}/adopt-scan",
+    summary="Adopta el escaneo de la landing como historial inicial del dominio",
+    responses={
+        200: {"description": "Escaneo adoptado y registrado por la API."},
+        400: {"model": ErrorResponse, "description": "Reporte o dominio inválido."},
+        401: {"model": ErrorResponse, "description": "Sin sesión de Firebase."},
+        403: {
+            "model": ErrorResponse,
+            "description": "Dominio no registrado, cuota excedida o ya tiene un escaneo.",
+        },
+        503: {"model": ErrorResponse, "description": "Firestore no disponible."},
+    },
+)
+async def adopt_domain_scan(
+    request: Request, domain: str, payload: AdoptScanRequest
+) -> dict[str, Any]:
+    """Unica via para persistir el reporte de sessionStorage.
+
+    El dominio debe existir (POST /domains) y `scanCount` debe ser 0. Si ya
+    hay un escaneo, 403: starter no puede colar un segundo resultado desde
+    la landing. El documento se escribe con `recordedBy: "api"`.
+    """
+    decoded = await _authenticated_firebase_user(
+        request, "Inicie sesión para guardar el escaneo."
+    )
+    uid = str(decoded["uid"])
+    try:
+        hostname, _ = normalize_domain(domain)
+        _reject_non_public_target(hostname)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    profile = await _profile_or_503(uid, context="adopt-scan")
+    domain_status = await _domain_status_or_503(
+        uid, hostname, _plan_of(profile), context="adopt-scan"
+    )
+    _check_domain_belongs(domain_status, action="guardar el escaneo")
+    if domain_status.scan_count != 0:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                f"El escaneo inicial de {hostname} ya se registró. "
+                "No se puede adoptar otro reporte de la landing."
+            ),
+        )
+
+    report = dict(payload.report)
+    report["domain"] = hostname
+    try:
+        result = await asyncio.to_thread(adopt_scan, uid, hostname, report)
+    except ScanAlreadyRecorded as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.error(
+            "adopt-scan: Firestore falló para %s uid=%s: %s",
+            hostname,
+            uid,
+            exc,
+            exc_info=True,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="No se pudo guardar el escaneo. Intente de nuevo.",
+        ) from exc
+
     return result.to_dict()
 
 

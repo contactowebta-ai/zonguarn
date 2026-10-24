@@ -46,7 +46,34 @@ CHECKOUT_SESSION_URL = "/api/v1/checkout/session"
 USERS_ME_URL = "/api/v1/users/me"
 REPORT_PDF_URL = "/api/v1/report/pdf"
 DOMAINS_URL = "/api/v1/domains"
+ADOPT_SCAN_URL = "/api/v1/domains/ejemplo.com/adopt-scan"
 BILLING_PORTAL_URL = "/api/v1/billing/portal"
+
+
+def _stored_scan(*codes: str, domain: str = "ejemplo.com") -> dict:
+    """Documento de scans/ tal como lo escribe record_scan / adopt_scan."""
+    findings = [
+        {
+            "module": "security_headers",
+            "code": code,
+            "severity": "high",
+            "title": f"Titulo tecnico de {code}",
+            "evidence": {"observed": True},
+            "owasp_reference": "OWASP ASVS 14.4.1",
+        }
+        for code in codes
+    ]
+    return {
+        "domain": domain,
+        "scan_id": "scan-1",
+        "security_score": 70,
+        "score_available": True,
+        "scanned_at": "2026-10-24T20:00:00+00:00",
+        "coverage": {"modules_total": 4, "modules_conclusive": 4, "is_complete": True},
+        "findings_summary": {"critical": 0, "high": len(codes), "total": len(codes)},
+        "findings": findings,
+        "recordedBy": "api",
+    }
 
 
 def _domain_status(
@@ -375,13 +402,18 @@ class TestTranslateEndpoint(_ApiTestCase):
         self.domain_patcher = mock.patch.object(
             main, "get_domain_status", return_value=_domain_status()
         )
+        self.scan_store_patcher = mock.patch.object(
+            main, "get_latest_scan", return_value=_stored_scan("HDR_HSTS_MISSING")
+        )
         self.auth_mock = self.auth_patcher.start()
         self.profile_mock = self.profile_patcher.start()
         self.domain_mock = self.domain_patcher.start()
+        self.scan_store_mock = self.scan_store_patcher.start()
         self.client.headers["Authorization"] = "Bearer firebase-token"
 
     def tearDown(self) -> None:
         main.TRANSLATION_CACHE.clear()
+        self.scan_store_patcher.stop()
         self.domain_patcher.stop()
         self.profile_patcher.stop()
         self.auth_patcher.stop()
@@ -401,6 +433,7 @@ class TestTranslateEndpoint(_ApiTestCase):
         self.assertEqual(response.json()["error"], "forbidden")
         self.assertIn("no está registrado", response.json()["detail"])
         translator.assert_not_awaited()
+        self.scan_store_mock.assert_not_called()
         # Se consulta el dominio normalizado del payload, con el plan del perfil.
         self.domain_mock.assert_called_once_with("uid-active", "ejemplo.com", "business")
 
@@ -519,18 +552,15 @@ class TestTranslateEndpoint(_ApiTestCase):
             )
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(
-            response.json(),
-            [
-                {
-                    "finding_code": "HDR_HSTS_MISSING",
-                    "titulo_amigable": "Titulo de HDR_HSTS_MISSING",
-                    "impacto_negocio": "Impacto de HDR_HSTS_MISSING.",
-                    "plan_de_accion": ["Corregir HDR_HSTS_MISSING."],
-                }
-            ],
-        )
+        cuerpo = response.json()
+        self.assertEqual(cuerpo[0]["finding_code"], "HDR_HSTS_MISSING")
+        self.assertEqual(cuerpo[0]["titulo_amigable"], "Titulo de HDR_HSTS_MISSING")
+        self.assertEqual(cuerpo[0]["severity"], "high")
+        self.assertEqual(cuerpo[0]["titulo_tecnico"], "")
+        self.assertEqual(cuerpo[0]["modules"], [])
+        self.assertEqual(cuerpo[0]["owasp_reference"], "")
         translator.assert_awaited_once()
+        self.scan_store_mock.assert_called_once_with("uid-active", "ejemplo.com")
 
     def test_segunda_peticion_igual_es_hit_y_no_invoca_el_llm(self):
         translator = mock.AsyncMock(
@@ -550,14 +580,19 @@ class TestTranslateEndpoint(_ApiTestCase):
         translator.assert_awaited_once()
 
     def test_un_hit_parcial_envia_solo_los_codigos_faltantes(self):
-        payload = _translation_payload("HDR_HSTS_MISSING", "SSL_CERT_EXPIRED")
-        parsed = main.TranslateRequest.model_validate(payload)
+        stored = _stored_scan("HDR_HSTS_MISSING", "SSL_CERT_EXPIRED")
+        self.scan_store_mock.return_value = stored
+        parsed = main._stored_scan_to_payload("ejemplo.com", stored)
         _, cache_keys = main._translation_cache_keys(parsed)
         main._translation_cache_set(cache_keys["HDR_HSTS_MISSING"], {
             "finding_code": "HDR_HSTS_MISSING",
             "titulo_amigable": "En cache",
             "impacto_negocio": "Impacto cacheado.",
             "plan_de_accion": ["Paso cacheado."],
+            "severity": "high",
+            "titulo_tecnico": "En cache",
+            "modules": ["security_headers"],
+            "owasp_reference": "OWASP ASVS 14.4.1",
         })
         translator = mock.AsyncMock(
             return_value=_translation_result("SSL_CERT_EXPIRED")
@@ -568,7 +603,7 @@ class TestTranslateEndpoint(_ApiTestCase):
         ):
             response = self.client.post(
                 TRANSLATE_URL,
-                json=payload,
+                json={"domain": "ejemplo.com"},
             )
 
         self.assertEqual(response.status_code, 200)
@@ -583,9 +618,7 @@ class TestTranslateEndpoint(_ApiTestCase):
         )
 
     def test_acepta_code_como_lo_emite_el_reporte_del_motor(self):
-        payload = _translation_payload("HDR_HSTS_MISSING")
-        finding = payload["findings"][0]
-        finding["code"] = finding.pop("finding_code")
+        self.scan_store_mock.return_value = _stored_scan("HDR_HSTS_MISSING")
         translator = mock.AsyncMock(
             return_value=_translation_result("HDR_HSTS_MISSING")
         )
@@ -593,12 +626,15 @@ class TestTranslateEndpoint(_ApiTestCase):
         with mock.patch.object(
             main, "translate_findings_to_business_async", translator
         ):
-            response = self.client.post(TRANSLATE_URL, json=payload)
+            response = self.client.post(TRANSLATE_URL, json={"domain": "ejemplo.com"})
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()[0]["finding_code"], "HDR_HSTS_MISSING")
 
     def test_los_codigos_repetidos_salen_una_sola_vez(self):
+        self.scan_store_mock.return_value = _stored_scan(
+            "PORT_DATABASE_EXPOSED", "PORT_DATABASE_EXPOSED"
+        )
         translator = mock.AsyncMock(
             return_value=_translation_result("PORT_DATABASE_EXPOSED")
         )
@@ -607,9 +643,7 @@ class TestTranslateEndpoint(_ApiTestCase):
         ):
             response = self.client.post(
                 TRANSLATE_URL,
-                json=_translation_payload(
-                    "PORT_DATABASE_EXPOSED", "PORT_DATABASE_EXPOSED"
-                ),
+                json={"domain": "ejemplo.com"},
             )
 
         self.assertEqual(response.status_code, 200)
@@ -636,19 +670,21 @@ class TestTranslateEndpoint(_ApiTestCase):
         translator = mock.AsyncMock(
             return_value=_translation_result("HDR_HSTS_MISSING")
         )
-        first_payload = _translation_payload("HDR_HSTS_MISSING")
-        second_payload = _translation_payload("HDR_HSTS_MISSING")
-        first_payload["findings"][0]["evidence"] = {"host": "cliente-a.com"}
-        second_payload["findings"][0]["evidence"] = {"host": "cliente-b.com"}
+        first = _stored_scan("HDR_HSTS_MISSING")
+        first["findings"][0]["evidence"] = {"host": "cliente-a.com"}
+        second = _stored_scan("HDR_HSTS_MISSING")
+        second["findings"][0]["evidence"] = {"host": "cliente-b.com"}
 
         with mock.patch.object(
             main, "translate_findings_to_business_async", translator
         ):
-            first = self.client.post(TRANSLATE_URL, json=first_payload)
-            second = self.client.post(TRANSLATE_URL, json=second_payload)
+            self.scan_store_mock.return_value = first
+            first_resp = self.client.post(TRANSLATE_URL, json={"domain": "ejemplo.com"})
+            self.scan_store_mock.return_value = second
+            second_resp = self.client.post(TRANSLATE_URL, json={"domain": "ejemplo.com"})
 
-        self.assertEqual(first.status_code, 200)
-        self.assertEqual(second.status_code, 200)
+        self.assertEqual(first_resp.status_code, 200)
+        self.assertEqual(second_resp.status_code, 200)
         self.assertEqual(translator.await_count, 2)
         self.assertEqual(len(main.TRANSLATION_CACHE), 2)
 
@@ -656,18 +692,53 @@ class TestTranslateEndpoint(_ApiTestCase):
         translator = mock.AsyncMock(
             return_value=_translation_result("HDR_HSTS_MISSING")
         )
-        first_payload = _translation_payload("HDR_HSTS_MISSING")
-        second_payload = _translation_payload("HDR_HSTS_MISSING")
-        first_payload["findings"][0]["evidence"] = {"b": 2, "a": 1}
-        second_payload["findings"][0]["evidence"] = {"a": 1, "b": 2}
+        first = _stored_scan("HDR_HSTS_MISSING")
+        first["findings"][0]["evidence"] = {"b": 2, "a": 1}
+        second = _stored_scan("HDR_HSTS_MISSING")
+        second["findings"][0]["evidence"] = {"a": 1, "b": 2}
 
         with mock.patch.object(
             main, "translate_findings_to_business_async", translator
         ):
-            self.client.post(TRANSLATE_URL, json=first_payload)
-            self.client.post(TRANSLATE_URL, json=second_payload)
+            self.scan_store_mock.return_value = first
+            self.client.post(TRANSLATE_URL, json={"domain": "ejemplo.com"})
+            self.scan_store_mock.return_value = second
+            self.client.post(TRANSLATE_URL, json={"domain": "ejemplo.com"})
 
         translator.assert_awaited_once()
+
+    def test_ignora_los_hallazgos_del_cliente(self):
+        # Exploit cerrado: el cliente no puede colar un codigo que no esta
+        # en el ultimo escaneo registrado por la API.
+        self.scan_store_mock.return_value = _stored_scan("HDR_HSTS_MISSING")
+        translator = mock.AsyncMock(
+            return_value=_translation_result("HDR_HSTS_MISSING")
+        )
+        with mock.patch.object(
+            main, "translate_findings_to_business_async", translator
+        ):
+            response = self.client.post(
+                TRANSLATE_URL,
+                json=_translation_payload("SSL_CERT_EXPIRED"),
+            )
+        self.assertEqual(response.status_code, 200)
+        report = translator.await_args.args[0]
+        self.assertEqual(
+            [finding.code for _, finding in report.findings],
+            ["HDR_HSTS_MISSING"],
+        )
+
+    def test_sin_escaneo_registrado_es_404(self):
+        self.scan_store_mock.return_value = None
+        translator = mock.AsyncMock()
+        with mock.patch.object(
+            main, "translate_findings_to_business_async", translator
+        ):
+            response = self.client.post(
+                TRANSLATE_URL, json={"domain": "ejemplo.com"}
+            )
+        self.assertEqual(response.status_code, 404)
+        translator.assert_not_awaited()
 
     def test_lru_expulsa_la_entrada_menos_reciente(self):
         with mock.patch.object(main, "TRANSLATION_CACHE_MAX_SIZE", 2):
@@ -678,11 +749,18 @@ class TestTranslateEndpoint(_ApiTestCase):
 
         self.assertEqual(list(main.TRANSLATION_CACHE), ["a", "c"])
 
-    def test_payload_sin_hallazgos_es_400(self):
-        response = self.client.post(
-            TRANSLATE_URL, json={"domain": "ejemplo.com", "findings": []}
+    def test_payload_sin_hallazgos_en_el_cuerpo_sigue_traduciendo(self):
+        translator = mock.AsyncMock(
+            return_value=_translation_result("HDR_HSTS_MISSING")
         )
-        self.assertEqual(response.status_code, 400)
+        with mock.patch.object(
+            main, "translate_findings_to_business_async", translator
+        ):
+            response = self.client.post(
+                TRANSLATE_URL, json={"domain": "ejemplo.com", "findings": []}
+            )
+        self.assertEqual(response.status_code, 200)
+        translator.assert_awaited_once()
 
     def test_no_ejecuta_un_nuevo_escaneo(self):
         translator = mock.AsyncMock(
@@ -997,6 +1075,8 @@ class TestReportPdf(unittest.TestCase):
             "get_domain_status",
             return_value=_domain_status("empresa.com", registered=False, plan="starter"),
         ), mock.patch.object(
+            main, "get_latest_scan"
+        ) as latest_mock, mock.patch.object(
             main, "_translate_payload", new=mock.AsyncMock()
         ) as translate_mock, mock.patch.object(
             main, "generate_executive_pdf"
@@ -1011,6 +1091,7 @@ class TestReportPdf(unittest.TestCase):
         self.assertEqual(respuesta.status_code, 403)
         self.assertEqual(respuesta.json()["error"], "forbidden")
         self.assertIn("empresa.com", respuesta.json()["detail"])
+        latest_mock.assert_not_called()
         translate_mock.assert_not_awaited()
         pdf_mock.assert_not_called()
 
@@ -1049,8 +1130,23 @@ class TestReportPdf(unittest.TestCase):
             }
         ]
 
+        stored = _stored_scan("SSL_CERT_EXPIRED", domain="empresa.com")
+        stored["findings"][0].update(
+            {
+                "module": "ssl_tls",
+                "severity": "critical",
+                "title": "Certificado expirado",
+                "evidence": {"not_after": "2026-01-01"},
+                "owasp_reference": "OWASP ASVS 9.1.1",
+            }
+        )
+
         def fake_pdf(report_data, translations_data, output_path):
             self.assertEqual(report_data["domain"], "empresa.com")
+            self.assertEqual(report_data["scanned_at"], stored["scanned_at"])
+            self.assertEqual(report_data["coverage"], stored["coverage"])
+            self.assertEqual(report_data["findings_summary"], stored["findings_summary"])
+            self.assertEqual(report_data["brand_name"], "Zonguarn")
             self.assertEqual(translations_data, translations)
             with open(output_path, "wb") as output:
                 output.write(b"%PDF-1.7 test")
@@ -1067,6 +1163,8 @@ class TestReportPdf(unittest.TestCase):
             "get_domain_status",
             return_value=_domain_status("empresa.com", plan="starter"),
         ) as domain_mock, mock.patch.object(
+            main, "get_latest_scan", return_value=stored
+        ), mock.patch.object(
             main,
             "_translate_payload",
             new=mock.AsyncMock(return_value=translations),
@@ -1079,7 +1177,7 @@ class TestReportPdf(unittest.TestCase):
                 respuesta = client.post(
                     REPORT_PDF_URL,
                     headers={"Authorization": "Bearer firebase-token"},
-                    json=self.PAYLOAD,
+                    json={"domain": "empresa.com", "findings": self.PAYLOAD["findings"]},
                 )
 
         self.assertEqual(respuesta.status_code, 200)
@@ -1095,6 +1193,105 @@ class TestReportPdf(unittest.TestCase):
             translated_payload.findings[0].finding_code,
             "SSL_CERT_EXPIRED",
         )
+
+    def test_ignora_hallazgos_del_cliente_en_el_pdf(self):
+        stored = _stored_scan("HDR_HSTS_MISSING", domain="empresa.com")
+        captured = {}
+
+        def fake_pdf(report_data, translations_data, output_path):
+            captured["codes"] = [item["finding_code"] for item in report_data["findings"]]
+            with open(output_path, "wb") as output:
+                output.write(b"%PDF-1.7 test")
+            return output_path
+
+        with mock.patch.object(
+            main, "verify_firebase_id_token", return_value={"uid": "uid-1"}
+        ), mock.patch.object(
+            main, "get_user_profile", return_value=self.STARTER_PAGADO
+        ), mock.patch.object(
+            main,
+            "get_domain_status",
+            return_value=_domain_status("empresa.com", plan="starter"),
+        ), mock.patch.object(
+            main, "get_latest_scan", return_value=stored
+        ), mock.patch.object(
+            main, "_translate_payload", new=mock.AsyncMock(return_value=[])
+        ), mock.patch.object(
+            main, "generate_executive_pdf", side_effect=fake_pdf
+        ):
+            with TestClient(main.app) as client:
+                respuesta = client.post(
+                    REPORT_PDF_URL,
+                    headers={"Authorization": "Bearer firebase-token"},
+                    json=self.PAYLOAD,
+                )
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertEqual(captured["codes"], ["HDR_HSTS_MISSING"])
+
+    def test_agencia_inyecta_marca_blanca(self):
+        stored = _stored_scan("HDR_HSTS_MISSING", domain="empresa.com")
+        captured = {}
+
+        def fake_pdf(report_data, translations_data, output_path):
+            captured.update(report_data)
+            with open(output_path, "wb") as output:
+                output.write(b"%PDF-1.7 test")
+            return output_path
+
+        with mock.patch.object(
+            main, "verify_firebase_id_token", return_value={"uid": "uid-msp"}
+        ), mock.patch.object(
+            main,
+            "get_user_profile",
+            return_value={
+                "plan": "agencia",
+                "subscriptionStatus": "active",
+                "brand_name": "Norte MSP",
+                "brand_logo_url": "https://cdn.nortemsp.com/logo.png",
+            },
+        ), mock.patch.object(
+            main,
+            "get_domain_status",
+            return_value=_domain_status("empresa.com", plan="agencia", limit=25),
+        ), mock.patch.object(
+            main, "get_latest_scan", return_value=stored
+        ), mock.patch.object(
+            main, "_translate_payload", new=mock.AsyncMock(return_value=[])
+        ), mock.patch.object(
+            main, "generate_executive_pdf", side_effect=fake_pdf
+        ):
+            with TestClient(main.app) as client:
+                respuesta = client.post(
+                    REPORT_PDF_URL,
+                    headers={"Authorization": "Bearer firebase-token"},
+                    json={"domain": "empresa.com"},
+                )
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertEqual(captured["brand_name"], "Norte MSP")
+        self.assertEqual(captured["brand_logo_url"], "https://cdn.nortemsp.com/logo.png")
+
+    def test_sin_escaneo_registrado_es_404(self):
+        with mock.patch.object(
+            main, "verify_firebase_id_token", return_value={"uid": "uid-1"}
+        ), mock.patch.object(
+            main, "get_user_profile", return_value=self.STARTER_PAGADO
+        ), mock.patch.object(
+            main,
+            "get_domain_status",
+            return_value=_domain_status("empresa.com", plan="starter"),
+        ), mock.patch.object(
+            main, "get_latest_scan", return_value=None
+        ), mock.patch.object(
+            main, "generate_executive_pdf"
+        ) as pdf_mock:
+            with TestClient(main.app) as client:
+                respuesta = client.post(
+                    REPORT_PDF_URL,
+                    headers={"Authorization": "Bearer firebase-token"},
+                    json={"domain": "empresa.com"},
+                )
+        self.assertEqual(respuesta.status_code, 404)
+        pdf_mock.assert_not_called()
 
 
 class TestCreateDomain(unittest.TestCase):
@@ -1201,6 +1398,93 @@ class TestCreateDomain(unittest.TestCase):
         )
         self.assertEqual(respuesta.status_code, 503)
         self.assertEqual(respuesta.json()["error"], "service_unavailable")
+
+
+class TestAdoptScan(unittest.TestCase):
+    """POST /api/v1/domains/{domain}/adopt-scan: solo si scanCount == 0."""
+
+    HEADERS = {"Authorization": "Bearer firebase-token"}
+    REPORT = {
+        "domain": "ejemplo.com",
+        "security_score": 70,
+        "score_available": True,
+        "findings": [{"code": "HDR_HSTS_MISSING", "severity": "high", "title": "t"}],
+        "findings_summary": {"high": 1, "total": 1},
+        "scanned_at": "2026-10-24T20:00:00+00:00",
+    }
+
+    def _post(self, *, status, adopt=None, profile=None, token=None, body=None, url=None):
+        adopt = adopt or mock.Mock(return_value=ScanRecord("ejemplo.com", "adopt-1", 1))
+        token = token or mock.Mock(return_value={"uid": "uid-1"})
+        with mock.patch.object(main, "verify_firebase_id_token", token), mock.patch.object(
+            main, "get_user_profile", return_value=profile or {"plan": "starter", "paidAt": "x"}
+        ), mock.patch.object(
+            main, "get_domain_status", return_value=status
+        ), mock.patch.object(main, "adopt_scan", adopt):
+            with TestClient(main.app) as client:
+                respuesta = client.post(
+                    url or ADOPT_SCAN_URL,
+                    json=body or {"report": self.REPORT},
+                    headers=self.HEADERS,
+                )
+        return respuesta, adopt
+
+    def test_sin_bearer_es_401(self):
+        with TestClient(main.app) as client:
+            respuesta = client.post(ADOPT_SCAN_URL, json={"report": self.REPORT})
+        self.assertEqual(respuesta.status_code, 401)
+
+    def test_adopta_cuando_scan_count_es_cero(self):
+        respuesta, adopt = self._post(status=_domain_status(plan="starter", scan_count=0))
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertEqual(
+            respuesta.json(),
+            {"recorded": True, "scan_id": "adopt-1", "scan_count": 1},
+        )
+        uid, domain, report = adopt.call_args.args
+        self.assertEqual((uid, domain), ("uid-1", "ejemplo.com"))
+        self.assertEqual(report["security_score"], 70)
+        self.assertEqual(report["domain"], "ejemplo.com")
+
+    def test_rechaza_si_ya_hay_un_escaneo(self):
+        respuesta, adopt = self._post(status=_domain_status(plan="starter", scan_count=1))
+        self.assertEqual(respuesta.status_code, 403)
+        self.assertIn("ya se registró", respuesta.json()["detail"])
+        adopt.assert_not_called()
+
+    def test_carrera_en_firestore_tambien_es_403(self):
+        from domain_registry import ScanAlreadyRecorded
+
+        respuesta, _ = self._post(
+            status=_domain_status(plan="starter", scan_count=0),
+            adopt=mock.Mock(side_effect=ScanAlreadyRecorded("ejemplo.com", 1)),
+        )
+        self.assertEqual(respuesta.status_code, 403)
+
+    def test_dominio_no_registrado_es_403(self):
+        respuesta, adopt = self._post(
+            status=_domain_status(registered=False, count=0, scan_count=0)
+        )
+        self.assertEqual(respuesta.status_code, 403)
+        adopt.assert_not_called()
+
+    def test_dominio_de_la_ruta_manda_sobre_el_reporte(self):
+        respuesta, adopt = self._post(
+            status=_domain_status("otra.com", plan="starter", scan_count=0),
+            url="/api/v1/domains/otra.com/adopt-scan",
+            body={"report": {**self.REPORT, "domain": "ajeno.com"}},
+        )
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertEqual(adopt.call_args.args[1], "otra.com")
+        self.assertEqual(adopt.call_args.args[2]["domain"], "otra.com")
+
+    def test_destino_no_publico_es_400(self):
+        respuesta, adopt = self._post(
+            status=_domain_status(scan_count=0),
+            url="/api/v1/domains/localhost/adopt-scan",
+        )
+        self.assertEqual(respuesta.status_code, 400)
+        adopt.assert_not_called()
 
 
 class TestAuthenticatedScan(_ApiTestCase):

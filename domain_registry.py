@@ -39,9 +39,12 @@ __all__ = [
     "DomainQuotaExceeded",
     "DomainRegistration",
     "DomainStatus",
+    "ScanAlreadyRecorded",
     "ScanRecord",
+    "adopt_scan",
     "domain_limit_for",
     "get_domain_status",
+    "get_latest_scan",
     "over_quota_message",
     "record_scan",
     "register_domain",
@@ -144,6 +147,18 @@ class DomainQuotaExceeded(Exception):
         self.count = count
         self.limit = limit
         super().__init__(quota_message(plan, limit))
+
+
+class ScanAlreadyRecorded(Exception):
+    """El dominio ya tiene al menos un escaneo; adopt-scan no puede pisarlo."""
+
+    def __init__(self, domain: str, scan_count: int) -> None:
+        self.domain = domain
+        self.scan_count = scan_count
+        super().__init__(
+            f"El escaneo inicial de {domain} ya se registró. "
+            "No se puede adoptar otro reporte de la landing."
+        )
 
 
 def quota_message(plan: str, limit: int) -> str:
@@ -285,6 +300,130 @@ def record_scan(uid: str, domain: str, report: dict[str, Any]) -> ScanRecord:
 
     logger.info("users/%s/domains/%s escaneo registrado (%s, total=%d)", uid, domain, scan_ref.id, scan_count)
     return ScanRecord(domain=domain, scan_id=scan_ref.id, scan_count=scan_count)
+
+
+def _scan_count_from(data: dict[str, Any] | None) -> int:
+    try:
+        return max(0, int((data or {}).get("scanCount") or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def get_latest_scan(uid: str, domain: str) -> dict[str, Any] | None:
+    """Devuelve el ultimo documento de `scans/` o None si no hay historial.
+
+    Ordena por `scanned_at` descendente. Un documento sin hallazgos validos
+    se ignora para que /translate y /report/pdf no traduzcan basura.
+
+    Raises:
+        ValueError: uid o dominio vacios.
+        Exception: fallo de Firestore, para que la API responda 503.
+    """
+    uid, domain = _domain_key(uid, domain)
+    db = init_firebase_admin()
+    scans_ref = (
+        db.collection("users")
+        .document(uid)
+        .collection("domains")
+        .document(domain)
+        .collection("scans")
+    )
+    matches = list(
+        scans_ref.order_by("scanned_at", direction=firestore.Query.DESCENDING).limit(1).get()
+    )
+    if not matches:
+        return None
+    data = matches[0].to_dict() or {}
+    if not data.get("findings") and data.get("security_score") is None:
+        return None
+    data.setdefault("scan_id", matches[0].id)
+    return data
+
+
+def _adopt_in_transaction(
+    transaction: Any,
+    domain_ref: Any,
+    scans_ref: Any,
+    *,
+    uid: str,
+    domain: str,
+    report: dict[str, Any],
+) -> ScanRecord:
+    """Cuerpo transaccional de adopt-scan: lee scanCount, escribe si es 0."""
+    snapshot = domain_ref.get(transaction=transaction)
+    if not snapshot.exists:
+        raise LookupError(f"El dominio {domain} no está registrado en tu cuenta.")
+
+    scan_count = _scan_count_from(snapshot.to_dict())
+    if scan_count != 0:
+        raise ScanAlreadyRecorded(domain, scan_count)
+
+    requested_id = str(report.get("scan_id") or "").strip()
+    scan_ref = scans_ref.document(requested_id) if requested_id else scans_ref.document()
+    now = firestore.SERVER_TIMESTAMP
+    scan_doc: dict[str, Any] = {key: report.get(key) for key in _SCAN_FIELDS if key in report}
+    scan_doc.update(
+        {
+            "uid": uid,
+            "recordedBy": "api",
+            "source": "adopt-scan",
+            "createdAt": now,
+            "updatedAt": now,
+        }
+    )
+    summary = {
+        "domain": domain,
+        "lastScanId": scan_ref.id,
+        "lastScore": report.get("security_score"),
+        "lastScoreAvailable": report.get("score_available"),
+        "lastMaxSeverity": report.get("max_severity"),
+        "lastFindingsSummary": report.get("findings_summary") or {},
+        "lastScanAt": now,
+        "scanCount": 1,
+        "updatedAt": now,
+    }
+    transaction.set(scan_ref, scan_doc)
+    transaction.set(domain_ref, summary, merge=True)
+    return ScanRecord(domain=domain, scan_id=scan_ref.id, scan_count=1)
+
+
+def adopt_scan(uid: str, domain: str, report: dict[str, Any]) -> ScanRecord:
+    """Adopta el reporte de la landing como escaneo inicial del dominio.
+
+    Solo procede si `scanCount == 0`. La comprobacion y la escritura van
+    dentro de una transaccion: dos pestañas no pueden colar dos adopciones.
+
+    El documento se marca `recordedBy: "api"` igual que los escaneos del
+    panel. El cliente no escribe en `scans/`.
+
+    Raises:
+        ValueError: uid, dominio o reporte vacios.
+        LookupError: el dominio no esta dado de alta.
+        ScanAlreadyRecorded: ya hay un escaneo; no se pisa.
+        Exception: fallo de Firestore.
+    """
+    uid, domain = _domain_key(uid, domain)
+    if not isinstance(report, dict) or not report:
+        raise ValueError("El reporte a adoptar no es válido.")
+
+    db = init_firebase_admin()
+    domain_ref = db.collection("users").document(uid).collection("domains").document(domain)
+    scans_ref = domain_ref.collection("scans")
+
+    @_transactional
+    def _run(transaction: Any) -> ScanRecord:
+        return _adopt_in_transaction(
+            transaction, domain_ref, scans_ref, uid=uid, domain=domain, report=report
+        )
+
+    result = _run(db.transaction())
+    logger.info(
+        "users/%s/domains/%s escaneo adoptado (%s)",
+        uid,
+        domain,
+        result.scan_id,
+    )
+    return result
 
 
 def _new_domain_document(domain: str) -> dict[str, Any]:

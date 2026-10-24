@@ -50,29 +50,15 @@ service cloud.firestore {
       // El documento del dominio es un resumen (último score, fecha, conteo);
       // cada escaneo completo vive en scans/{scanId}.
       //
-      // El alta pasa exclusivamente por POST /api/v1/domains (Admin SDK), que
-      // cuenta los dominios y aplica la cuota del plan en una transacción. Las
-      // reglas no pueden contar documentos, así que `create` se cierra aquí y
-      // el cliente solo lee y actualiza el resumen tras cada escaneo.
-      //
-      // `scanCount` decide si un plan free/starter ya gastó su escaneo inicial
-      // (lo comprueba POST /api/v1/scan). El cliente puede subirlo al adoptar
-      // el escaneo de la landing, pero nunca bajarlo ni borrarlo.
+      // El alta, la adopción del escaneo de la landing y cada re-escaneo
+      // pasan exclusivamente por la API (Admin SDK). El cliente solo lee.
       match /domains/{domainId} {
         allow read: if isOwner(uid);
-        allow update: if isOwner(uid)
-          && request.resource.data.scanCount is int
-          && request.resource.data.scanCount >= (
-               ('scanCount' in resource.data && resource.data.scanCount is int)
-                 ? resource.data.scanCount
-                 : 0
-             );
-        allow create, delete: if false;
+        allow write: if false;
 
         match /scans/{scanId} {
-          allow read, create: if isOwner(uid);
-          // El historial es inmutable: un escaneo registrado no se reescribe.
-          allow update, delete: if false;
+          allow read: if isOwner(uid);
+          allow write: if false;
         }
       }
     }

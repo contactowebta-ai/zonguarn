@@ -34,9 +34,25 @@
     }
 
     .header {
+      align-items: center;
       border-bottom: 2px solid var(--brand);
+      display: flex;
+      justify-content: space-between;
       margin-bottom: 22px;
       padding-bottom: 14px;
+    }
+
+    .brand-mark {
+      align-items: center;
+      display: flex;
+      gap: 10px;
+    }
+
+    .brand-logo {
+      display: block;
+      height: 28px;
+      max-width: 120px;
+      object-fit: contain;
     }
 
     .eyebrow {
@@ -104,11 +120,26 @@
 
     .finding {
       border: 1px solid var(--line);
-      border-top: 4px solid var(--signal);
+      border-top: 4px solid var(--line);
       break-inside: avoid;
       margin: 0 0 14px;
       padding: 14px 16px;
     }
+
+    .finding.severity-critical { border-top-color: #b43a3a; }
+    .finding.severity-high { border-top-color: #c05621; }
+    .finding.severity-medium { border-top-color: #c47b12; }
+    .finding.severity-low,
+    .finding.severity-info { border-top-color: #64748b; }
+
+    .meta {
+      color: var(--muted);
+      display: flex;
+      gap: 18px;
+      margin: 0 0 18px;
+    }
+
+    .meta span { display: block; }
 
     .finding h3 {
       font-size: 14px;
@@ -151,9 +182,16 @@
 </head>
 <body>
   <header class="header">
-    <p class="eyebrow">Zonguarn · Reporte ejecutivo</p>
-    <h1>Estado de seguridad perimetral</h1>
-    <p class="domain">{{ domain }}</p>
+    <div>
+      <p class="eyebrow">{{ brand_name }} · Reporte ejecutivo</p>
+      <h1>Estado de seguridad perimetral</h1>
+      <p class="domain">{{ domain }}</p>
+    </div>
+    {% if brand_logo_url %}
+    <div class="brand-mark">
+      <img class="brand-logo" src="{{ brand_logo_url }}" alt="{{ brand_name }}">
+    </div>
+    {% endif %}
   </header>
 
   <section class="score-panel">
@@ -167,11 +205,17 @@
     </div>
   </section>
 
+  <p class="meta">
+    {% if scanned_at %}<span>Escaneado: {{ scanned_at }}</span>{% endif %}
+    <span>Cobertura: {{ coverage.modules_conclusive }} / {{ coverage.modules_total }} módulos{% if coverage.is_complete %} · completa{% endif %}</span>
+    <span>Hallazgos: {{ findings_summary.total }} ({{ findings_summary.critical }} críticos · {{ findings_summary.high }} altos)</span>
+  </p>
+
   <main>
     <h2 class="section-title">Prioridades de acción</h2>
 
     {% for hallazgo in hallazgos_traducidos %}
-    <article class="finding">
+    <article class="finding severity-{{ hallazgo.severity | default('info') }}">
       <h3>{{ hallazgo.titulo_amigable }}</h3>
 
       <p class="label">Impacto para el negocio</p>
@@ -191,7 +235,8 @@
 
   <p class="footer-note">
     Este documento traduce hallazgos técnicos ya confirmados. La capa de IA no
-    diagnostica vulnerabilidades ni modifica su severidad.
+    diagnostica vulnerabilidades ni modifica su severidad. Preparado por
+    {{ brand_name }}.
   </p>
 </body>
 </html>

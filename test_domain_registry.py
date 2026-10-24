@@ -9,9 +9,13 @@ import domain_registry
 from domain_registry import (
     RESCAN_PLANS,
     DomainQuotaExceeded,
+    ScanAlreadyRecorded,
+    _adopt_in_transaction,
     _register_in_transaction,
+    adopt_scan,
     domain_limit_for,
     get_domain_status,
+    get_latest_scan,
     over_quota_message,
     quota_message,
     record_scan,
@@ -60,11 +64,26 @@ class _CollectionRef:
     def get(self, transaction=None):
         if transaction is not None:
             transaction.reads.append(self.prefix + "/*")
-        return [
+        docs = [
             _Snap(path.rsplit("/", 1)[-1], data)
             for path, data in self.store.items()
             if path.rpartition("/")[0] == self.prefix
         ]
+        if getattr(self, "_order", None):
+            field, direction = self._order
+            reverse = str(direction).upper() == "DESCENDING"
+            docs.sort(key=lambda snap: str((snap.to_dict() or {}).get(field) or ""), reverse=reverse)
+        if getattr(self, "_limit", None):
+            docs = docs[: self._limit]
+        return docs
+
+    def order_by(self, field, direction="ASCENDING"):
+        self._order = (field, direction)
+        return self
+
+    def limit(self, n):
+        self._limit = n
+        return self
 
 
 class _Increment:
@@ -101,11 +120,16 @@ class _Transaction:
         self.reads = []
         self.writes = []
 
-    def set(self, ref, data):
+    def set(self, ref, data, merge=False):
         # Regla de Firestore: en una transaccion, lecturas antes que escrituras.
         assert self.reads, "set() antes de leer rompe el contrato transaccional"
         self.writes.append(ref.path)
-        self.store[ref.path] = dict(data)
+        if merge and ref.path in self.store:
+            current = dict(self.store[ref.path])
+            current.update(data)
+            self.store[ref.path] = current
+        else:
+            self.store[ref.path] = dict(data)
 
 
 class _Db:
@@ -438,6 +462,83 @@ class TestRegisterDomain(unittest.TestCase):
              mock.patch.object(domain_registry, "_transactional", fake_transactional):
             register_domain("u1", "a.com", "free")
         self.assertTrue(usado["decorado"])
+
+
+class TestGetLatestScan(unittest.TestCase):
+    def test_devuelve_el_mas_reciente(self):
+        store = {
+            **_domains("u1", "empresa.com"),
+            "users/u1/domains/empresa.com/scans/old": {
+                "scanned_at": "2026-01-01T00:00:00+00:00",
+                "security_score": 10,
+                "findings": [{"code": "OLD"}],
+            },
+            "users/u1/domains/empresa.com/scans/new": {
+                "scanned_at": "2026-10-24T00:00:00+00:00",
+                "security_score": 80,
+                "findings": [{"code": "NEW"}],
+            },
+        }
+        with mock.patch.object(domain_registry, "init_firebase_admin", return_value=_Db(store)):
+            latest = get_latest_scan("u1", "empresa.com")
+        self.assertEqual(latest["scan_id"], "new")
+        self.assertEqual(latest["findings"][0]["code"], "NEW")
+
+    def test_none_si_no_hay_historial(self):
+        with mock.patch.object(
+            domain_registry, "init_firebase_admin", return_value=_Db(_domains("u1", "empresa.com"))
+        ):
+            self.assertIsNone(get_latest_scan("u1", "empresa.com"))
+
+
+class TestAdoptScan(unittest.TestCase):
+    def _run(self, store, uid, domain, report):
+        db = _Db(store)
+        tx = db.transaction()
+        domain_ref = db.collection("users").document(uid).collection("domains").document(domain)
+        return tx, _adopt_in_transaction(
+            tx,
+            domain_ref,
+            domain_ref.collection("scans"),
+            uid=uid,
+            domain=domain,
+            report=report,
+        )
+
+    def test_adopta_solo_si_scan_count_es_cero(self):
+        store = _domains("u1", "empresa.com", scan_count=0)
+        tx, result = self._run(store, "u1", "empresa.com", _report())
+        self.assertEqual(result.scan_count, 1)
+        self.assertEqual(store["users/u1/domains/empresa.com"]["scanCount"], 1)
+        scan = store[f"users/u1/domains/empresa.com/scans/{result.scan_id}"]
+        self.assertEqual(scan["recordedBy"], "api")
+        self.assertEqual(scan["source"], "adopt-scan")
+        self.assertTrue(tx.writes)
+
+    def test_rechaza_si_ya_hay_escaneo(self):
+        store = _domains("u1", "empresa.com", scan_count=1)
+        with self.assertRaises(ScanAlreadyRecorded) as ctx:
+            self._run(store, "u1", "empresa.com", _report())
+        self.assertEqual(ctx.exception.scan_count, 1)
+        self.assertFalse(any("/scans/" in path for path in store))
+
+    def test_dominio_inexistente(self):
+        with self.assertRaises(LookupError):
+            self._run({}, "u1", "empresa.com", _report())
+
+    def test_envoltura_usa_transaccion(self):
+        store = _domains("u1", "empresa.com", scan_count=0)
+        usado = {"decorado": False}
+
+        def fake_transactional(fn):
+            usado["decorado"] = True
+            return fn
+
+        with mock.patch.object(domain_registry, "init_firebase_admin", return_value=_Db(store)), \
+             mock.patch.object(domain_registry, "_transactional", fake_transactional):
+            result = adopt_scan("u1", "empresa.com", _report())
+        self.assertTrue(usado["decorado"])
+        self.assertEqual(result.scan_count, 1)
 
 
 if __name__ == "__main__":

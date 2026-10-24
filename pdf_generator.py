@@ -24,7 +24,7 @@ _SCORE_GREEN = "#16805b"
 _SCORE_AMBER = "#c47b12"
 _SCORE_RED = "#b43a3a"
 _SCORE_UNKNOWN = "#64748b"
-
+_DEFAULT_BRAND = "Zonguarn"
 
 def _template_environment() -> Environment:
     """Crea un entorno estricto y con escape HTML habilitado.
@@ -52,6 +52,52 @@ def _score_color(score: int | float | None) -> str:
     if score >= 60:
         return _SCORE_AMBER
     return _SCORE_RED
+
+
+def _safe_brand_logo(url: Any) -> str:
+    text = str(url or "").strip()
+    if text.lower().startswith(("https://", "http://", "data:image/")):
+        return text
+    return ""
+
+
+def _format_scanned_at(value: Any) -> str:
+    if value is None or value == "":
+        return ""
+    iso = getattr(value, "isoformat", None)
+    if callable(iso):
+        try:
+            value = iso()
+        except TypeError:
+            pass
+    text = str(value).strip()
+    return text.replace("T", " ").replace("+00:00", " UTC").replace("Z", " UTC")
+
+
+def _coverage_copy(coverage: Any) -> dict[str, Any]:
+    data = coverage if isinstance(coverage, dict) else {}
+    return {
+        "modules_total": data.get("modules_total") or 0,
+        "modules_conclusive": data.get("modules_conclusive") or 0,
+        "is_complete": bool(data.get("is_complete")),
+    }
+
+
+def _findings_summary(summary: Any) -> dict[str, int]:
+    data = summary if isinstance(summary, dict) else {}
+    def _int(key: str) -> int:
+        try:
+            return max(0, int(data.get(key) or 0))
+        except (TypeError, ValueError):
+            return 0
+    return {
+        "critical": _int("critical"),
+        "high": _int("high"),
+        "medium": _int("medium"),
+        "low": _int("low"),
+        "info": _int("info"),
+        "total": _int("total"),
+    }
 
 
 def _validated_score(value: Any) -> int | float | None:
@@ -82,12 +128,18 @@ def render_executive_html(
         raise ValueError("report_data debe contener un dominio no vacio.")
 
     score = _validated_score(report_data.get("security_score"))
+    brand_name = str(report_data.get("brand_name") or "").strip() or _DEFAULT_BRAND
     template = _template_environment().get_template(TEMPLATE_NAME)
     return template.render(
         domain=domain.strip(),
         score=score,
         color_semaforo=_score_color(score),
         hallazgos_traducidos=translations_data,
+        scanned_at=_format_scanned_at(report_data.get("scanned_at")),
+        coverage=_coverage_copy(report_data.get("coverage")),
+        findings_summary=_findings_summary(report_data.get("findings_summary")),
+        brand_name=brand_name,
+        brand_logo_url=_safe_brand_logo(report_data.get("brand_logo_url")),
     )
 
 

@@ -37,6 +37,10 @@ def _translations():
                 "Renovar el certificado.",
                 "Configurar la renovacion automatica.",
             ],
+            "severity": "critical",
+            "titulo_tecnico": "Certificado expirado",
+            "modules": ["ssl_tls"],
+            "owasp_reference": "OWASP ASVS 9.1.1",
         }
     ]
 
@@ -63,13 +67,47 @@ class TestTemplateRendering(unittest.TestCase):
                 "titulo_amigable": "La conexion segura no es obligatoria",
                 "impacto_negocio": "Un cliente podria entrar por una conexion insegura.",
                 "plan_de_accion": ["Configurar Strict-Transport-Security."],
+                "severity": "high",
             }
         ]
         html = pdf_generator.render_executive_html(_report(), translations)
 
-        self.assertEqual(html.count('<article class="finding">'), 2)
+        self.assertEqual(html.count('<article class="finding'), 2)
+        self.assertIn("severity-critical", html)
+        self.assertIn("severity-high", html)
         self.assertIn("El certificado del sitio dejo de ser valido", html)
         self.assertIn("La conexion segura no es obligatoria", html)
+
+    def test_envia_scanned_at_coverage_y_resumen(self):
+        report = {
+            **_report(),
+            "scanned_at": "2026-10-24T20:00:00+00:00",
+            "coverage": {"modules_total": 4, "modules_conclusive": 3, "is_complete": False},
+            "findings_summary": {"critical": 1, "high": 2, "total": 3},
+        }
+        html = pdf_generator.render_executive_html(report, _translations())
+        self.assertIn("2026-10-24 20:00:00 UTC", html)
+        self.assertIn("3 / 4 módulos", html)
+        self.assertIn("1 críticos", html)
+
+    def test_agencia_sustituye_la_marca(self):
+        report = {
+            **_report(),
+            "brand_name": "Norte MSP",
+            "brand_logo_url": "https://cdn.nortemsp.com/logo.png",
+        }
+        html = pdf_generator.render_executive_html(report, [])
+        self.assertIn("Norte MSP · Reporte ejecutivo", html)
+        self.assertIn('src="https://cdn.nortemsp.com/logo.png"', html)
+        self.assertIn("Preparado por", html)
+        self.assertIn("Norte MSP", html)
+        self.assertNotIn("Zonguarn · Reporte ejecutivo", html)
+
+    def test_logo_no_http_se_descarta(self):
+        report = {**_report(), "brand_name": "Norte MSP", "brand_logo_url": "javascript:alert(1)"}
+        html = pdf_generator.render_executive_html(report, [])
+        self.assertNotIn("javascript:", html)
+        self.assertNotIn('<img class="brand-logo"', html)
 
     def test_sin_traducciones_muestra_un_estado_vacio(self):
         html = pdf_generator.render_executive_html(_report(), [])
