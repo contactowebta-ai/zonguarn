@@ -44,6 +44,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import hashlib
+import ipaddress
 import json
 import logging
 import socket
@@ -335,8 +336,18 @@ def _tls_probe(
     raw_sock: socket.socket | None = None
 
     try:
-        raw_sock = socket.create_connection((host, port), timeout=connect_timeout)
-        resolved_ip = raw_sock.getpeername()[0]
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        resolved_ip = infos[0][4][0]
+        if not ipaddress.ip_address(resolved_ip).is_global:
+            raise ValueError(
+                f"El dominio resolvió a una dirección no pública: {resolved_ip}"
+            )
+
+        # Fijar la conexión a la IP validada evita una segunda resolución DNS.
+        # El hostname original se conserva abajo para SNI y el certificado.
+        raw_sock = socket.create_connection(
+            (resolved_ip, port), timeout=connect_timeout
+        )
 
         # Reajustar el timeout: a partir de aqui gobierna el handshake.
         raw_sock.settimeout(handshake_timeout)

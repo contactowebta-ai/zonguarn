@@ -56,6 +56,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import ipaddress
 import json
 import logging
 import socket
@@ -928,6 +929,8 @@ def _chain_contains(exc: BaseException, types: tuple[type, ...]) -> bool:
 
 def _classify_transport_error(exc: Exception) -> ScanStatus:
     """Traduce una excepcion de httpx al estado operativo correspondiente."""
+    if isinstance(exc, socket.gaierror):
+        return ScanStatus.DNS_ERROR
     if isinstance(exc, httpx.TooManyRedirects):
         return ScanStatus.TOO_MANY_REDIRECTS
     if isinstance(exc, httpx.TimeoutException):
@@ -956,6 +959,85 @@ def _is_tls_verification_failure(exc: Exception) -> bool:
 
 _MIN_USEFUL_PHASE = 0.25
 """Por debajo de esto un timeout de fase no alcanza para nada util."""
+
+
+def _validate_public_url_target(url: str) -> None:
+    """Rechaza destinos HTTP(S) que resuelvan a redes no públicas."""
+    target = httpx.URL(url)
+    hostname = target.host
+    if not hostname:
+        raise httpx.InvalidURL("La URL no contiene un hostname")
+
+    port = target.port or (443 if target.scheme == "https" else 80)
+    infos = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
+    resolved_ips = {info[4][0] for info in infos}
+    if not resolved_ips:
+        raise socket.gaierror(f"El dominio {hostname} no devolvió direcciones")
+
+    non_public = [
+        resolved_ip
+        for resolved_ip in resolved_ips
+        if not ipaddress.ip_address(resolved_ip).is_global
+    ]
+    if non_public:
+        raise ValueError(
+            "El destino resolvió a una dirección no pública: "
+            + ", ".join(sorted(non_public))
+        )
+
+
+class _PublicOnlyNetworkBackend:
+    """Backend de httpcore que valida DNS y conecta a la IP validada."""
+
+    def __init__(self) -> None:
+        import httpcore
+
+        self._backend = httpcore.SyncBackend()
+
+    def connect_tcp(
+        self,
+        host: str,
+        port: int,
+        timeout: float | None = None,
+        local_address: str | None = None,
+        socket_options: Iterable[tuple[int, int, int | bytes]] | None = None,
+    ) -> Any:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        resolved_ips = {info[4][0] for info in infos}
+        if not resolved_ips:
+            raise socket.gaierror(f"El dominio {host} no devolvió direcciones")
+        if any(
+            not ipaddress.ip_address(resolved_ip).is_global
+            for resolved_ip in resolved_ips
+        ):
+            raise ValueError(
+                f"El dominio {host} resolvió a una dirección no pública"
+            )
+
+        # httpcore mantiene `host` en la capa TLS para SNI/certificado; solo la
+        # apertura TCP usa esta IP fijada, eliminando la segunda resolución.
+        return self._backend.connect_tcp(
+            host=next(iter(resolved_ips)),
+            port=port,
+            timeout=timeout,
+            local_address=local_address,
+            socket_options=socket_options,
+        )
+
+
+class _PublicOnlyHTTPTransport(httpx.HTTPTransport):
+    """HTTPTransport con resolución pública obligatoria y conexión fijada."""
+
+    def __init__(self, verify: bool) -> None:
+        import httpcore
+
+        super().__init__(verify=verify)
+        ssl_context = self._pool._ssl_context
+        self._pool.close()
+        self._pool = httpcore.ConnectionPool(
+            ssl_context=ssl_context,
+            network_backend=_PublicOnlyNetworkBackend(),
+        )
 
 
 def _phase_timeouts(
@@ -1018,11 +1100,12 @@ def _fetch(
     """
     redirect_chain: list[str] = []
     current_url = url
+    effective_transport = transport or _PublicOnlyHTTPTransport(verify)
 
     with httpx.Client(
         verify=verify,
         follow_redirects=False,
-        transport=transport,
+        transport=effective_transport,
         headers={
             "User-Agent": config.user_agent,
             # Pedir identidad evita gastar CPU y tiempo descomprimiendo un
@@ -1037,6 +1120,12 @@ def _fetch(
                     "presupuesto de tiempo agotado antes de completar la peticion",
                     request=httpx.Request("GET", current_url),
                 )
+
+            # Se repite en cada salto: un Location puede cambiar de host y
+            # apuntar a loopback, red privada o metadata cloud. MockTransport
+            # no abre sockets y se reserva exclusivamente para pruebas.
+            if transport is None:
+                _validate_public_url_target(current_url)
 
             with client.stream("GET", current_url, timeout=timeout) as response:
                 next_request = response.next_request if follow_redirects else None

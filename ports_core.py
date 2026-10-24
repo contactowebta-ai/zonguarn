@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import ipaddress
 import json
 import logging
 import socket
@@ -440,7 +441,12 @@ def _resolve(host: str) -> str:
         socket.gaierror: si el host no resuelve.
     """
     infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
-    return infos[0][4][0]
+    resolved_ip = infos[0][4][0]
+    if not ipaddress.ip_address(resolved_ip).is_global:
+        raise ValueError(
+            f"El dominio resolvió a una dirección no pública: {resolved_ip}"
+        )
+    return resolved_ip
 
 
 def _probe_port(ip: str, port: int, timeout: float) -> tuple[PortState, str | None]:

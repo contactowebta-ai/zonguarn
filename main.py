@@ -37,9 +37,15 @@ Documentacion interactiva en http://127.0.0.1:8000/docs
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import ipaddress
+import json
 import logging
 import os
+import re
+import tempfile
+import time
+from collections import OrderedDict, deque
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -58,6 +64,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from ai_translator import TranslationSource, translate_findings_to_business_async
 from core_types import Finding, Severity, normalize_domain
 from orchestrator import DomainScanReport, scan_domain_async
+from pdf_generator import generate_executive_pdf
 from stripe_billing import (
     apply_stripe_event,
     create_checkout_session,
@@ -71,11 +78,6 @@ logger = logging.getLogger("zonguarn.api")
 
 API_VERSION = "1.0.0"
 API_PREFIX = "/api/v1"
-
-# Cache deliberadamente simple pedido para la Fase 2. Solo contiene los cuatro
-# campos redactados por el LLM; severidad, evidencia y metadatos siguen siendo
-# propiedad del reporte del motor y no deben quedar obsoletos en este cache.
-TRANSLATION_CACHE: dict[str, dict[str, Any]] = {}
 
 
 # ---------------------------------------------------------------------------
@@ -99,6 +101,13 @@ def _env_float(name: str, default: float) -> float:
         return default
 
 
+TRANSLATION_CACHE_MAX_SIZE = _env_int("ZONGUARN_TRANSLATION_CACHE_SIZE", 512)
+"""Número máximo de traducciones en memoria por proceso."""
+
+TRANSLATION_CACHE: OrderedDict[str, dict[str, Any]] = OrderedDict()
+"""LRU indexado por SHA-256 de `(finding_code, canonical_evidence)`."""
+
+
 MAX_CONCURRENT_SCANS = _env_int("ZONGUARN_MAX_CONCURRENT_SCANS", 4)
 """Escaneos simultaneos permitidos.
 
@@ -108,6 +117,15 @@ orden de 20 hilos. Sin este limite, unas pocas decenas de peticiones agotarian
 los hilos y los descriptores del proceso. Las peticiones que exceden el limite
 esperan turno; no se rechazan.
 """
+
+SCAN_RATE_LIMIT_REQUESTS = _env_int("ZONGUARN_SCAN_RATE_LIMIT_REQUESTS", 10)
+SCAN_RATE_LIMIT_WINDOW_SECONDS = _env_float(
+    "ZONGUARN_SCAN_RATE_LIMIT_WINDOW_SECONDS", 60.0
+)
+SCAN_RATE_LIMIT_MAX_CLIENTS = _env_int(
+    "ZONGUARN_SCAN_RATE_LIMIT_MAX_CLIENTS", 10_000
+)
+"""Límite de escaneos por IP y máximo de IPs recordadas por proceso."""
 
 CORS_ORIGINS = [
     origin.strip()
@@ -270,6 +288,15 @@ class TranslateRequest(BaseModel):
         return hostname
 
 
+class PdfReportRequest(TranslateRequest):
+    """Reporte confirmado que se traducirá y renderizará como PDF."""
+
+    findings: list[FindingTranslationRequest] = Field(
+        default_factory=list,
+        max_length=100,
+    )
+
+
 class BusinessTranslationResponse(BaseModel):
     finding_code: str
     titulo_amigable: str
@@ -312,23 +339,6 @@ class CheckoutSessionResponse(BaseModel):
     url: str = ""
 
 
-class CreateCheckoutSessionRequest(BaseModel):
-    price_id: str = Field(
-        min_length=1,
-        validation_alias=AliasChoices("price_id", "priceId"),
-        description="Price ID (price_...) o Product ID (prod_...) del botón de pago.",
-    )
-    customer_email: str = Field(
-        min_length=1,
-        validation_alias=AliasChoices("customer_email", "customerEmail"),
-    )
-
-
-CHECKOUT_SUCCESS_URL = "https://zonguarn.onrender.com/dashboard.html"
-CHECKOUT_CANCEL_URL = "https://zonguarn.onrender.com/paquetes.html"
-STARTER_PRODUCT_ID = "prod_VAH61vnYjVVezY"
-
-
 # ---------------------------------------------------------------------------
 # Aplicacion
 # ---------------------------------------------------------------------------
@@ -344,6 +354,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     que es lo que permite instanciar la app varias veces en las pruebas.
     """
     app.state.scan_semaphore = asyncio.Semaphore(MAX_CONCURRENT_SCANS)
+    app.state.scan_rate_limit_lock = asyncio.Lock()
+    app.state.scan_rate_clients = OrderedDict()
     # El lock evita el cache stampede: dos peticiones simultaneas con el mismo
     # miss no deben pagar dos llamadas al LLM. Se liga al event loop del lifespan.
     app.state.translation_cache_lock = asyncio.Lock()
@@ -727,8 +739,10 @@ async def _http_exception_handler(
     codigos = {
         status.HTTP_400_BAD_REQUEST: "invalid_request",
         status.HTTP_401_UNAUTHORIZED: "unauthenticated",
+        status.HTTP_403_FORBIDDEN: "forbidden",
         status.HTTP_404_NOT_FOUND: "not_found",
         status.HTTP_405_METHOD_NOT_ALLOWED: "method_not_allowed",
+        status.HTTP_429_TOO_MANY_REQUESTS: "rate_limited",
         status.HTTP_500_INTERNAL_SERVER_ERROR: "internal_error",
         status.HTTP_503_SERVICE_UNAVAILABLE: "service_unavailable",
         status.HTTP_504_GATEWAY_TIMEOUT: "scan_timeout",
@@ -822,6 +836,44 @@ _SCAN_EXAMPLE: dict[str, Any] = {
 }
 
 
+def _scan_client_ip(request: Request) -> str:
+    client = request.client
+    return client.host if client and client.host else "unknown"
+
+
+def _rate_limit_now() -> float:
+    return time.monotonic()
+
+
+async def _enforce_scan_rate_limit(request: Request) -> None:
+    """Ventana deslizante por IP, evaluada antes del semáforo de escaneo."""
+    now = _rate_limit_now()
+    cutoff = now - SCAN_RATE_LIMIT_WINDOW_SECONDS
+    client_ip = _scan_client_ip(request)
+    lock: asyncio.Lock = request.app.state.scan_rate_limit_lock
+    clients: OrderedDict[str, deque[float]] = request.app.state.scan_rate_clients
+
+    async with lock:
+        timestamps = clients.pop(client_ip, deque())
+        while timestamps and timestamps[0] <= cutoff:
+            timestamps.popleft()
+
+        if len(timestamps) >= SCAN_RATE_LIMIT_REQUESTS:
+            clients[client_ip] = timestamps
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=(
+                    "Demasiados escaneos desde esta dirección. "
+                    "Espere antes de intentarlo de nuevo."
+                ),
+            )
+
+        timestamps.append(now)
+        clients[client_ip] = timestamps
+        while len(clients) > SCAN_RATE_LIMIT_MAX_CLIENTS:
+            clients.popitem(last=False)
+
+
 @app.post(
     f"{API_PREFIX}/scan",
     summary="Escanea un dominio y devuelve su Security Score",
@@ -829,6 +881,7 @@ _SCAN_EXAMPLE: dict[str, Any] = {
     responses={
         200: {"content": {"application/json": {"example": _SCAN_EXAMPLE}}},
         400: {"model": ErrorResponse, "description": "Dominio vacio o mal formado."},
+        429: {"model": ErrorResponse, "description": "Límite por IP excedido."},
         500: {"model": ErrorResponse, "description": "Error interno del motor."},
         504: {"model": ErrorResponse, "description": "El escaneo excedio el tiempo maximo."},
     },
@@ -842,6 +895,7 @@ async def scan(request: Request, payload: ScanRequest) -> dict[str, Any]:
     consulta posterior por `scan_id`; esta version resuelve en linea, que es
     suficiente para la Fase 1.
     """
+    await _enforce_scan_rate_limit(request)
     semaphore: asyncio.Semaphore = request.app.state.scan_semaphore
 
     async with semaphore:
@@ -899,6 +953,58 @@ def _translation_json(item: Any) -> dict[str, Any]:
     }
 
 
+def _canonical_evidence(evidence_items: list[dict[str, Any]]) -> str:
+    """JSON estable e independiente del orden de claves y ocurrencias."""
+    serialized = [
+        json.dumps(
+            evidence,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        )
+        for evidence in evidence_items
+    ]
+    return f"[{','.join(sorted(serialized))}]"
+
+
+def _translation_cache_key(
+    finding_code: str, evidence_items: list[dict[str, Any]]
+) -> str:
+    canonical = _canonical_evidence(evidence_items)
+    material = f"{finding_code}\0{canonical}".encode("utf-8")
+    return hashlib.sha256(material).hexdigest()
+
+
+def _translation_cache_keys(
+    payload: TranslateRequest | PdfReportRequest,
+) -> tuple[list[str], dict[str, str]]:
+    ordered_codes: list[str] = []
+    evidence_by_code: dict[str, list[dict[str, Any]]] = {}
+    for item in payload.findings:
+        if item.finding_code not in evidence_by_code:
+            ordered_codes.append(item.finding_code)
+            evidence_by_code[item.finding_code] = []
+        evidence_by_code[item.finding_code].append(item.evidence)
+    return ordered_codes, {
+        code: _translation_cache_key(code, evidence_by_code[code])
+        for code in ordered_codes
+    }
+
+
+def _translation_cache_get(key: str) -> dict[str, Any] | None:
+    value = TRANSLATION_CACHE.pop(key, None)
+    if value is not None:
+        TRANSLATION_CACHE[key] = value
+    return value
+
+
+def _translation_cache_set(key: str, value: dict[str, Any]) -> None:
+    TRANSLATION_CACHE.pop(key, None)
+    TRANSLATION_CACHE[key] = value
+    while len(TRANSLATION_CACHE) > TRANSLATION_CACHE_MAX_SIZE:
+        TRANSLATION_CACHE.popitem(last=False)
+
+
 def _translation_report(
     payload: TranslateRequest, missing_codes: set[str]
 ) -> DomainScanReport:
@@ -929,31 +1035,22 @@ def _translation_report(
     )
 
 
-@app.post(
-    f"{API_PREFIX}/translate",
-    summary="Traduce hallazgos confirmados a lenguaje de negocio",
-    response_model=list[BusinessTranslationResponse],
-    response_description="Una traduccion por cada finding_code distinto.",
-    responses={
-        400: {"model": ErrorResponse, "description": "Payload invalido."},
-        500: {"model": ErrorResponse, "description": "Error interno de traduccion."},
-    },
-)
-async def translate(
-    request: Request, payload: TranslateRequest
+async def _translate_payload(
+    request: Request, payload: TranslateRequest | PdfReportRequest
 ) -> list[dict[str, Any]]:
-    """Combina traducciones cacheadas con una unica llamada para los misses.
-
-    El cache usa `finding_code` como llave, por requisito. El orden de salida es
-    el de la primera aparicion de cada codigo en la peticion.
-    """
-    ordered_codes = list(dict.fromkeys(item.finding_code for item in payload.findings))
+    """Traduce con la misma lista blanca para API y PDF."""
+    ordered_codes, cache_keys = _translation_cache_keys(payload)
+    if not ordered_codes:
+        return []
     lock: asyncio.Lock = request.app.state.translation_cache_lock
 
     async with lock:
-        missing_codes = {
-            code for code in ordered_codes if code not in TRANSLATION_CACHE
+        cached = {
+            code: value
+            for code in ordered_codes
+            if (value := _translation_cache_get(cache_keys[code])) is not None
         }
+        missing_codes = set(ordered_codes) - set(cached)
         transient: dict[str, dict[str, Any]] = {}
 
         if missing_codes:
@@ -967,67 +1064,40 @@ async def translate(
                 # Se devuelve en esta respuesta, pero no se cachea para que la
                 # siguiente peticion pueda reintentar la traduccion real.
                 if item.source == TranslationSource.LLM:
-                    TRANSLATION_CACHE[item.finding_code] = translation
+                    _translation_cache_set(
+                        cache_keys[item.finding_code],
+                        translation,
+                    )
+                    cached[item.finding_code] = translation
 
         combined = []
         for code in ordered_codes:
-            translation = TRANSLATION_CACHE.get(code) or transient.get(code)
+            translation = cached.get(code) or transient.get(code)
             if translation is not None:
                 combined.append(translation)
 
     return combined
 
 
-def _resolve_checkout_price(catalog_id: str) -> tuple[str, str]:
-    """Devuelve (price_id, mode). Starter es pago único; el resto, suscripción."""
-    catalog_id = catalog_id.strip()
-    if catalog_id.startswith("prod_"):
-        product = stripe.Product.retrieve(catalog_id)
-        default_price = product.get("default_price") if isinstance(product, dict) else product.default_price
-        if isinstance(default_price, dict):
-            price_id = str(default_price.get("id") or "")
-        else:
-            price_id = str(default_price or "")
-        if not price_id.startswith("price_"):
-            raise ValueError("El producto de Stripe no tiene un Default price.")
-        mode = "payment" if catalog_id == STARTER_PRODUCT_ID else "subscription"
-        return price_id, mode
-
-    if not catalog_id.startswith("price_"):
-        raise ValueError("Falta un price_id de Stripe válido.")
-
-    price = stripe.Price.retrieve(catalog_id)
-    price_type = price.get("type") if isinstance(price, dict) else price.type
-    product = price.get("product") if isinstance(price, dict) else price.product
-    product_id = product if isinstance(product, str) else getattr(product, "id", "")
-    if product_id == STARTER_PRODUCT_ID or price_type != "recurring":
-        return catalog_id, "payment"
-    return catalog_id, "subscription"
-
-
-def _create_public_checkout_session(price_id: str, customer_email: str) -> dict[str, str]:
-    stripe.api_key = os.getenv("STRIPE_SECRET_KEY", "").strip()
-    if not stripe.api_key:
-        raise RuntimeError("STRIPE_SECRET_KEY no está configurada.")
-
-    resolved_price, mode = _resolve_checkout_price(price_id)
-    session = stripe.checkout.Session.create(
-        mode=mode,
-        line_items=[{"price": resolved_price, "quantity": 1}],
-        customer_email=customer_email,
-        success_url=CHECKOUT_SUCCESS_URL,
-        cancel_url=CHECKOUT_CANCEL_URL,
-        metadata={
-            "customerEmail": customer_email,
-            "catalogId": price_id,
-            "productId": price_id if price_id.startswith("prod_") else "",
-            "priceId": resolved_price,
-        },
-    )
-    url = session.get("url") if isinstance(session, dict) else session.url
-    if not url:
-        raise RuntimeError("Stripe no devolvió una URL de Checkout.")
-    return {"url": str(url)}
+@app.post(
+    f"{API_PREFIX}/translate",
+    summary="Traduce hallazgos confirmados a lenguaje de negocio",
+    response_model=list[BusinessTranslationResponse],
+    response_description="Una traduccion por cada finding_code distinto.",
+    responses={
+        400: {"model": ErrorResponse, "description": "Payload invalido."},
+        401: {"model": ErrorResponse, "description": "Sin sesión de Firebase."},
+        403: {"model": ErrorResponse, "description": "Plan no activo."},
+        503: {"model": ErrorResponse, "description": "Firestore no disponible."},
+        500: {"model": ErrorResponse, "description": "Error interno de traduccion."},
+    },
+)
+async def translate(
+    request: Request, payload: TranslateRequest
+) -> list[dict[str, Any]]:
+    """Combina traducciones cacheadas con una unica llamada para los misses."""
+    await _require_active_plan(request)
+    return await _translate_payload(request, payload)
 
 
 def _bearer_token(request: Request, detail: str = "Inicie sesión.") -> str:
@@ -1039,6 +1109,127 @@ def _bearer_token(request: Request, detail: str = "Inicie sesión.") -> str:
             detail=detail,
         )
     return token.strip()
+
+
+async def _authenticated_firebase_user(
+    request: Request,
+    detail: str = "Inicie sesión para continuar.",
+) -> dict[str, Any]:
+    try:
+        decoded = await asyncio.to_thread(
+            verify_firebase_id_token,
+            _bearer_token(request, detail),
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.info("Token de Firebase rechazado al generar PDF: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Sesión inválida.",
+        ) from exc
+    if not decoded.get("uid"):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Sesión inválida.",
+        )
+    return decoded
+
+
+async def _require_active_plan(request: Request) -> dict[str, Any]:
+    decoded = await _authenticated_firebase_user(
+        request,
+        "Inicie sesión para traducir hallazgos.",
+    )
+    uid = str(decoded["uid"])
+    try:
+        profile = await asyncio.to_thread(get_user_profile, uid)
+    except Exception as exc:
+        logger.error(
+            "No se pudo verificar el plan para uid=%s: %s",
+            uid,
+            exc,
+            exc_info=True,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="No se pudo verificar el plan activo.",
+        ) from exc
+
+    plan = str((profile or {}).get("plan") or "")
+    subscription_status = str((profile or {}).get("subscriptionStatus") or "")
+    if plan not in {"starter", "business", "agencia"} or subscription_status not in {
+        "active",
+        "trialing",
+    }:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Se requiere un plan activo para traducir hallazgos.",
+        )
+    return profile
+
+
+@app.post(
+    f"{API_PREFIX}/report/pdf",
+    summary="Genera un reporte ejecutivo PDF",
+    response_class=Response,
+    responses={
+        200: {"content": {"application/pdf": {}}},
+        400: {"model": ErrorResponse, "description": "Reporte inválido."},
+        401: {"model": ErrorResponse, "description": "Sin sesión de Firebase."},
+        503: {"model": ErrorResponse, "description": "Motor PDF no disponible."},
+    },
+)
+async def report_pdf(request: Request, payload: PdfReportRequest) -> Response:
+    """Traduce hallazgos confirmados y genera el PDF sin ejecutar otro escaneo."""
+    await _authenticated_firebase_user(request)
+    translations = await _translate_payload(request, payload)
+    report_data = {
+        "domain": payload.domain,
+        "security_score": payload.security_score,
+        "tenant_id": payload.tenant_id,
+        "domain_id": payload.domain_id,
+        "scan_id": payload.scan_id,
+        "findings": [
+            item.model_dump(by_alias=False) for item in payload.findings
+        ],
+    }
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="zonguarn-pdf-") as directory:
+            output = Path(directory) / "reporte.pdf"
+            await asyncio.to_thread(
+                generate_executive_pdf,
+                report_data,
+                translations,
+                str(output),
+            )
+            pdf_bytes = await asyncio.to_thread(output.read_bytes)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+    except RuntimeError as exc:
+        logger.error("Motor PDF no disponible: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="El generador PDF no está disponible en el servidor.",
+        ) from exc
+    except Exception as exc:
+        logger.exception("No se pudo generar el reporte PDF")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="No se pudo generar el reporte PDF.",
+        ) from exc
+
+    safe_domain = re.sub(r"[^a-zA-Z0-9.-]+", "-", payload.domain).strip(".-")
+    filename = f"zonguarn-{safe_domain or 'reporte'}.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @app.get(
@@ -1146,51 +1337,6 @@ async def checkout_session(
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Stripe no está configurado en el servidor.",
-        ) from exc
-
-
-@app.post(
-    f"{API_PREFIX}/checkout/create-session",
-    summary="Crea una sesión de Stripe Checkout y devuelve su URL",
-    responses={
-        200: {"description": "URL de Checkout."},
-        400: {"model": ErrorResponse, "description": "price_id o email inválidos."},
-        503: {"model": ErrorResponse, "description": "Falta STRIPE_SECRET_KEY."},
-    },
-)
-async def create_checkout_session_endpoint(
-    payload: CreateCheckoutSessionRequest,
-) -> dict[str, str]:
-    """Genera la sesión que el frontend usa para redirigir a Stripe."""
-    stripe.api_key = os.getenv("STRIPE_SECRET_KEY", "").strip()
-    if not stripe.api_key:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Stripe no está configurado en el servidor.",
-        )
-
-    try:
-        return await asyncio.to_thread(
-            _create_public_checkout_session,
-            payload.price_id.strip(),
-            payload.customer_email.strip(),
-        )
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        ) from exc
-    except RuntimeError as exc:
-        logger.error("No se pudo crear la sesión de Checkout: %s", exc)
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Stripe no está configurado en el servidor.",
-        ) from exc
-    except Exception as exc:
-        logger.exception("stripe.checkout.Session.create falló")
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc) or "No se pudo crear la sesión de Stripe.",
         ) from exc
 
 

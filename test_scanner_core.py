@@ -17,6 +17,7 @@ import socket
 import time
 import unittest
 from datetime import datetime, timedelta, timezone
+from unittest import mock
 
 from scanner_core import (
     CertificateInfo,
@@ -231,16 +232,16 @@ class TestNetworkBehaviour(unittest.TestCase):
         self.assertFalse(result.is_conclusive)
         self.assertIsNotNone(result.error_detail)
 
-    def test_puerto_cerrado_en_localhost(self):
-        # Puerto efimero sin listener: rechazo inmediato, no timeout.
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            puerto_libre = probe.getsockname()[1]
+    def test_rechaza_ip_privada_antes_de_conectar(self):
+        dns_private = [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 443))
+        ]
+        with mock.patch.object(socket, "getaddrinfo", return_value=dns_private):
+            with mock.patch.object(socket, "create_connection") as connector:
+                result = scan_ssl_certificate("interno.ejemplo", port=443)
 
-        result = scan_ssl_certificate("127.0.0.1", port=puerto_libre)
-        self.assertIn(
-            result.status, (ScanStatus.CONNECTION_REFUSED, ScanStatus.TIMEOUT)
-        )
+        connector.assert_not_called()
+        self.assertEqual(result.status, ScanStatus.UNEXPECTED_ERROR)
         self.assertFalse(result.is_conclusive)
 
     def test_puerto_sin_tls_no_bloquea(self):
@@ -278,6 +279,12 @@ class TestNetworkBehaviour(unittest.TestCase):
         payload = json.loads(result.to_json())
         self.assertEqual(payload["module"], "ssl_tls")
         self.assertEqual(payload["domain"], "google.com")
+        # Si la red falla, `certificate` serializa como None: fallar aqui con un
+        # mensaje claro en lugar de un TypeError al indexar.
+        self.assertIsNotNone(
+            payload["certificate"],
+            f"Sin certificado (status={payload['status']}): {payload['error_detail']}",
+        )
         self.assertIsInstance(payload["certificate"]["not_after"], str)
 
     def test_propaga_el_contexto_multi_tenant(self):

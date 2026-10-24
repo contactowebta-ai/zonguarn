@@ -33,6 +33,8 @@ PLAN_RANK = {
     "agencia": 3,
 }
 
+ACTIVE_SUBSCRIPTION_STATUSES = frozenset({"active", "trialing"})
+
 
 def configure_stripe() -> str:
     secret = os.getenv("STRIPE_SECRET_KEY", "").strip()
@@ -117,18 +119,32 @@ def _uid_from_users_collection(db: Any, email: str | None) -> str | None:
 
 
 def _resolve_uid(db: Any, session: dict[str, Any]) -> str | None:
-    email = _customer_email(session)
-    uid = _uid_from_email(email) or _uid_from_users_collection(db, email)
-    if uid:
-        return str(uid)
-
     metadata = session.get("metadata") or {}
-    fallback = (
+    explicit_uid = (
         session.get("client_reference_id")
         or metadata.get("firebaseUID")
         or metadata.get("uid")
     )
-    return str(fallback) if fallback else None
+    if explicit_uid:
+        return str(explicit_uid)
+
+    email = _customer_email(session)
+    uid = _uid_from_email(email) or _uid_from_users_collection(db, email)
+    return str(uid) if uid else None
+
+
+def _uid_from_stripe_customer(db: Any, customer_id: str | None) -> str | None:
+    if not customer_id:
+        return None
+    matches = (
+        db.collection("customers")
+        .where("stripeId", "==", str(customer_id))
+        .limit(1)
+        .get()
+    )
+    if not matches:
+        return None
+    return str(matches[0].id)
 
 
 def _customer_email(session: dict[str, Any]) -> str | None:
@@ -230,15 +246,129 @@ def apply_checkout_session_completed(session: dict[str, Any]) -> None:
     user_ref.set(user_update, merge=True)
 
 
+def _subscription_price(subscription: dict[str, Any]) -> tuple[str, str]:
+    items = subscription.get("items") or {}
+    data = items.get("data") if isinstance(items, dict) else getattr(items, "data", [])
+    if not data:
+        return "", ""
+
+    first = data[0]
+    price = first.get("price") if isinstance(first, dict) else getattr(first, "price", {})
+    if not price:
+        return "", ""
+    price_id = price.get("id") if isinstance(price, dict) else getattr(price, "id", "")
+    product = (
+        price.get("product")
+        if isinstance(price, dict)
+        else getattr(price, "product", "")
+    )
+    if isinstance(product, dict):
+        product_id = product.get("id") or ""
+    elif isinstance(product, str):
+        product_id = product
+    else:
+        product_id = getattr(product, "id", "")
+    return str(price_id or ""), str(product_id or "")
+
+
+def _plan_from_subscription(subscription: dict[str, Any]) -> str | None:
+    metadata = subscription.get("metadata") or {}
+    _, item_product_id = _subscription_price(subscription)
+    candidates = (
+        metadata.get("productId"),
+        metadata.get("product_id"),
+        item_product_id,
+    )
+    for candidate in candidates:
+        product_id = str(candidate or "")
+        if product_id in PLAN_BY_PRODUCT:
+            return PLAN_BY_PRODUCT[product_id]
+
+    price_id, _ = _subscription_price(subscription)
+    return _plan_from_price_id(price_id) if price_id else None
+
+
+def apply_subscription_changed(
+    subscription: dict[str, Any], *, deleted: bool = False
+) -> None:
+    """Sincroniza el estado operativo de una suscripción y su acceso asociado."""
+    from firebase_admin import firestore
+
+    db = _init_firebase()
+    uid = _resolve_uid(db, subscription) or _uid_from_stripe_customer(
+        db, subscription.get("customer")
+    )
+    subscription_id = str(subscription.get("id") or "")
+    if not uid or not subscription_id:
+        logger.warning(
+            "Evento de suscripción sin identidad (subscription=%s customer=%s)",
+            subscription_id or None,
+            subscription.get("customer"),
+        )
+        return
+
+    stripe_status = "canceled" if deleted else str(
+        subscription.get("status") or "unknown"
+    )
+    grants_access = not deleted and stripe_status in ACTIVE_SUBSCRIPTION_STATUSES
+    plan = _plan_from_subscription(subscription) if grants_access else None
+    price_id, product_id = _subscription_price(subscription)
+    now = firestore.SERVER_TIMESTAMP
+
+    customer_ref = db.collection("customers").document(uid)
+    customer_ref.set(
+        {
+            "stripeId": subscription.get("customer"),
+            "subscriptionStatus": stripe_status,
+            "updatedAt": now,
+        },
+        merge=True,
+    )
+    customer_ref.collection("subscriptions").document(subscription_id).set(
+        {
+            "status": "active" if grants_access else stripe_status,
+            "stripeStatus": stripe_status,
+            "priceId": price_id or None,
+            "productId": product_id or None,
+            "cancelAtPeriodEnd": bool(subscription.get("cancel_at_period_end")),
+            "currentPeriodEnd": subscription.get("current_period_end"),
+            "updatedAt": now,
+        },
+        merge=True,
+    )
+
+    user_update: dict[str, Any] = {
+        "subscriptionStatus": stripe_status,
+        "updatedAt": now,
+    }
+    if grants_access and plan:
+        user_update["plan"] = plan
+    elif not grants_access:
+        user_update["plan"] = "starter"
+    db.collection("users").document(uid).set(user_update, merge=True)
+
+
 def apply_stripe_event(event: dict[str, Any] | stripe.Event) -> None:
     event_type = event.get("type") if isinstance(event, dict) else event["type"]
-    if event_type != "checkout.session.completed":
+    supported = {
+        "checkout.session.completed",
+        "customer.subscription.updated",
+        "customer.subscription.deleted",
+    }
+    if event_type not in supported:
         return
     data = event.get("data") if isinstance(event, dict) else event["data"]
-    session = data.get("object") if isinstance(data, dict) else data["object"]
-    if hasattr(session, "to_dict"):
-        session = session.to_dict()
-    apply_checkout_session_completed(dict(session))
+    resource = data.get("object") if isinstance(data, dict) else data["object"]
+    if hasattr(resource, "to_dict"):
+        resource = resource.to_dict()
+    payload = dict(resource)
+    if event_type == "checkout.session.completed":
+        apply_checkout_session_completed(payload)
+        return
+    apply_subscription_changed(
+        payload,
+        deleted=event_type == "customer.subscription.deleted",
+    )
 
 
 def resolve_price_id(*, price_id: str = "", product_id: str = "") -> str:

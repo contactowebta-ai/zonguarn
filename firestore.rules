@@ -54,7 +54,15 @@ service cloud.firestore {
 
     // Ejemplo: reportes ejecutivos / PDF solo Business o Agencia.
     match /reportes_avanzados/{id} {
-      allow read, write: if hasMinPlan('business');
+      allow read, delete: if hasMinPlan('business')
+        && isOwner(resource.data.uid);
+
+      allow create: if hasMinPlan('business')
+        && isOwner(request.resource.data.uid);
+
+      allow update: if hasMinPlan('business')
+        && isOwner(resource.data.uid)
+        && request.resource.data.uid == resource.data.uid;
     }
 
     match /customers/{uid} {

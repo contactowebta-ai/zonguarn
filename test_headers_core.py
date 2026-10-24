@@ -21,6 +21,7 @@ import socket
 import ssl
 import time
 import unittest
+from unittest import mock
 
 import httpx
 
@@ -28,7 +29,9 @@ from core_types import ScanStatus, Severity, TimeBudget
 from headers_core import (
     FindingCode,
     HeadersScanConfig,
+    _PublicOnlyNetworkBackend,
     _phase_timeouts,
+    _validate_public_url_target,
     evaluate_header_rules,
     parse_security_headers,
     scan_security_headers,
@@ -499,6 +502,42 @@ def _connect_error(request, cause: BaseException) -> httpx.ConnectError:
     error = httpx.ConnectError(str(cause), request=request)
     error.__cause__ = cause
     return error
+
+
+class TestPublicTargetValidation(unittest.TestCase):
+    def test_rechaza_dns_privado(self):
+        dns_private = [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("169.254.169.254", 443))
+        ]
+        with mock.patch.object(socket, "getaddrinfo", return_value=dns_private):
+            with self.assertRaisesRegex(ValueError, "no pública"):
+                _validate_public_url_target("https://metadata.ejemplo/")
+
+    def test_acepta_dns_publico(self):
+        dns_public = [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))
+        ]
+        with mock.patch.object(socket, "getaddrinfo", return_value=dns_public):
+            _validate_public_url_target("https://ejemplo.com/")
+
+    def test_backend_conecta_a_la_ip_validada_sin_resolver_otra_vez(self):
+        dns_public = [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))
+        ]
+        backend = _PublicOnlyNetworkBackend()
+        backend._backend.connect_tcp = mock.Mock(return_value=mock.sentinel.stream)
+
+        with mock.patch.object(socket, "getaddrinfo", return_value=dns_public):
+            stream = backend.connect_tcp("ejemplo.com", 443, timeout=2.0)
+
+        self.assertIs(stream, mock.sentinel.stream)
+        backend._backend.connect_tcp.assert_called_once_with(
+            host="93.184.216.34",
+            port=443,
+            timeout=2.0,
+            local_address=None,
+            socket_options=None,
+        )
 
 
 class TestScanFlow(unittest.TestCase):

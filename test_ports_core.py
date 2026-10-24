@@ -65,7 +65,7 @@ def _observation(port: int, state: PortState = PortState.OPEN) -> PortObservatio
 
 
 @contextlib.contextmanager
-def _fake_network(open_ports=(), closed_ports=(), ip="203.0.113.10", resolve_error=None):
+def _fake_network(open_ports=(), closed_ports=(), ip="93.184.216.34", resolve_error=None):
     """Simula la red.
 
     Los puertos no listados se comportan como filtrados (sin respuesta), que es
@@ -261,7 +261,7 @@ class TestProbeClassification(unittest.TestCase):
 
     def _probe_with(self, side_effect):
         with mock.patch.object(socket, "create_connection", side_effect=side_effect):
-            return _probe_port("203.0.113.10", 3306, 1.0)
+            return _probe_port("93.184.216.34", 3306, 1.0)
 
     def test_conexion_exitosa_es_abierto(self):
         sock = mock.MagicMock()
@@ -296,7 +296,7 @@ class TestProbeClassification(unittest.TestCase):
         sock.__enter__ = mock.Mock(return_value=sock)
         sock.__exit__ = mock.Mock(return_value=False)
         with mock.patch.object(socket, "create_connection", return_value=sock):
-            _probe_port("203.0.113.10", 3306, 1.0)
+            _probe_port("93.184.216.34", 3306, 1.0)
         sock.send.assert_not_called()
         sock.sendall.assert_not_called()
         sock.recv.assert_not_called()
@@ -308,6 +308,18 @@ class TestProbeClassification(unittest.TestCase):
 
 
 class TestScanFlow(unittest.TestCase):
+    def test_rechaza_ip_privada_antes_de_conectar(self):
+        dns_private = [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.8", 0))
+        ]
+        with mock.patch.object(socket, "getaddrinfo", return_value=dns_private):
+            with mock.patch.object(socket, "create_connection") as connector:
+                result = scan_ports("ejemplo.com")
+
+        connector.assert_not_called()
+        self.assertEqual(result.status, ScanStatus.UNEXPECTED_ERROR)
+        self.assertFalse(result.is_conclusive)
+
     def test_host_con_solo_web_abierto(self):
         with _fake_network(open_ports=(80, 443), closed_ports=(22, 3306)):
             result = scan_ports("ejemplo.com")
@@ -315,7 +327,7 @@ class TestScanFlow(unittest.TestCase):
         self.assertEqual(result.status, ScanStatus.COMPLETED)
         self.assertTrue(result.is_conclusive)
         self.assertEqual(result.open_ports, [80, 443])
-        self.assertEqual(result.resolved_ip, "203.0.113.10")
+        self.assertEqual(result.resolved_ip, "93.184.216.34")
         # Solo hallazgos INFO: nada que reste puntos.
         self.assertTrue(all(f.severity == Severity.INFO for f in result.findings))
 
@@ -420,7 +432,7 @@ class TestScanFlow(unittest.TestCase):
             with mock.patch.object(
                 socket,
                 "getaddrinfo",
-                return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("203.0.113.10", 0))],
+                return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))],
             ) as resolver:
                 scan_ports("ejemplo.com", config=config)
 
@@ -496,7 +508,7 @@ class TestTimeBudget(unittest.TestCase):
         with mock.patch.object(
             socket,
             "getaddrinfo",
-            return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("203.0.113.10", 0))],
+            return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))],
         ):
             with mock.patch.object(
                 socket, "create_connection", side_effect=fake_create_connection

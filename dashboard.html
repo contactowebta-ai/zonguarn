@@ -43,12 +43,6 @@
     outline-offset: 0;
     background-color: #fff;
   }
-  #workspace.is-gated {
-    filter: blur(18px);
-    pointer-events: none;
-    user-select: none;
-  }
-  #agencia-gate[hidden] { display: none !important; }
 </style>
 </head>
 
@@ -69,8 +63,8 @@
     <nav class="flex gap-1 overflow-x-auto px-3 pb-3 lg:block lg:space-y-1 lg:px-3 lg:pb-6" aria-label="Panel">
       <button type="button" class="nav-item whitespace-nowrap rounded-xl px-3 py-2.5 text-left text-[13px] font-medium text-slate-500 outline-none transition-all duration-200 hover:bg-slate-50 hover:text-slate-900 active:scale-95" data-tab="resumen" aria-current="page">Resumen</button>
       <button type="button" class="nav-item whitespace-nowrap rounded-xl px-3 py-2.5 text-left text-[13px] font-medium text-slate-500 outline-none transition-all duration-200 hover:bg-slate-50 hover:text-slate-900 active:scale-95" data-tab="dominios">Mis Dominios</button>
-      <button type="button" class="nav-item whitespace-nowrap rounded-xl px-3 py-2.5 text-left text-[13px] font-medium text-slate-500 outline-none transition-all duration-200 hover:bg-slate-50 hover:text-slate-900 active:scale-95" data-tab="reportes">Reportes IA</button>
-      <button type="button" class="nav-item whitespace-nowrap rounded-xl px-3 py-2.5 text-left text-[13px] font-medium text-slate-500 outline-none transition-all duration-200 hover:bg-slate-50 hover:text-slate-900 active:scale-95" data-tab="api">API / Integraciones</button>
+      <button type="button" class="nav-item whitespace-nowrap rounded-xl px-3 py-2.5 text-left text-[13px] font-medium text-slate-500 outline-none transition-all duration-200 hover:bg-slate-50 hover:text-slate-900 active:scale-95" data-tab="reportes" data-plan-requerido="business">Reportes IA</button>
+      <button type="button" class="nav-item whitespace-nowrap rounded-xl px-3 py-2.5 text-left text-[13px] font-medium text-slate-500 outline-none transition-all duration-200 hover:bg-slate-50 hover:text-slate-900 active:scale-95" data-tab="api" data-plan-requerido="agencia">API / Integraciones</button>
     </nav>
 
     <div class="hidden border-t border-slate-200 px-5 py-6 lg:block">
@@ -111,7 +105,6 @@
       </form>
     </section>
 
-    <div class="relative min-h-[560px]">
     <div id="workspace" class="px-5 py-8 sm:px-8 lg:px-10">
 
       <section id="panel-resumen" class="panel space-y-6" data-panel="resumen">
@@ -120,9 +113,9 @@
             <h2 class="text-[20px] font-bold tracking-[-0.03em] text-slate-900">Matriz de hallazgos</h2>
             <p class="mt-1 text-[14px] text-slate-500">Resultado crudo del motor. Sin interpretación de IA.</p>
           </div>
-          <button type="button" id="rescan-btn" hidden
+          <button type="button" id="rescan-btn" data-plan-requerido="business"
             class="rounded-xl bg-slate-900 px-4 py-2.5 text-[13px] font-semibold text-white outline-none transition-all duration-200 hover:bg-slate-800 active:scale-95 disabled:opacity-50">
-            Re-escaneo manual (1 disponible)
+            Re-escaneo manual
           </button>
         </div>
 
@@ -182,17 +175,16 @@
             <h2 class="text-[20px] font-bold tracking-[-0.03em] text-slate-900">Mis dominios</h2>
             <p id="domains-caption" class="mt-1 text-[14px] text-slate-500">Aún no hay dominios en monitoreo.</p>
           </div>
-          <button type="button" id="add-domain-btn"
+          <button type="button" id="add-domain-btn" data-plan-requerido="agencia" data-plan-accion="disable"
             class="rounded-xl border border-slate-900 px-4 py-2.5 text-[13px] font-semibold text-slate-900 outline-none transition-all duration-200 hover:bg-slate-900 hover:text-white active:scale-95">
             Añadir dominio
           </button>
         </div>
         <ul id="domain-list" class="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white shadow-sm"></ul>
-        <div id="domains-locked" hidden></div>
       </section>
 
-      <section id="panel-reportes" class="panel" data-panel="reportes" hidden>
-        <div id="reportes-unlocked" hidden class="space-y-6">
+      <section id="panel-reportes" class="panel" data-panel="reportes" data-plan-requerido="business" hidden>
+        <div id="reportes-unlocked" class="space-y-6">
           <div>
             <h2 class="text-[20px] font-bold tracking-[-0.03em] text-slate-900">Reportes IA</h2>
             <p class="mt-1 text-[14px] text-slate-500">Traducción a lenguaje de negocio y PDF ejecutivo.</p>
@@ -203,17 +195,17 @@
             <p class="mt-2 max-w-lg text-[14px] leading-relaxed text-slate-500">
               Incluye impacto de negocio, pasos de remediación y el Security Score. No altera los hallazgos del motor.
             </p>
-            <button type="button" id="download-pdf"
+            <button type="button" id="download-pdf" data-plan-requerido="business"
               class="mt-6 rounded-xl bg-signal px-5 py-3 text-[14px] font-semibold text-white outline-none transition-all duration-200 hover:bg-signal/90 active:scale-95">
               Descargar PDF
             </button>
+            <p id="pdf-status" role="status" class="mt-3 text-[12px] text-slate-500"></p>
           </article>
         </div>
-        <div id="reportes-locked" hidden></div>
       </section>
 
-      <section id="panel-api" class="panel" data-panel="api" hidden>
-        <div id="api-unlocked" hidden class="space-y-6">
+      <section id="panel-api" class="panel" data-panel="api" data-plan-requerido="agencia" hidden>
+        <div id="api-unlocked" class="space-y-6">
           <div>
             <h2 class="text-[20px] font-bold tracking-[-0.03em] text-slate-900">API / Integraciones</h2>
             <p class="mt-1 text-[14px] text-slate-500">Credenciales para el canal MSP. No las comparta fuera del equipo.</p>
@@ -223,56 +215,16 @@
             <p class="mt-3 break-all font-mono text-[13px] text-slate-900">https://zonguarn.onrender.com/api/v1/scan</p>
           </article>
         </div>
-        <div id="api-locked" hidden></div>
       </section>
 
-    </div>
-
-    <div id="agencia-gate" hidden class="absolute inset-0 z-20 flex items-center justify-center px-5 py-10 sm:px-8" role="dialog" aria-modal="true" aria-labelledby="agencia-gate-title">
-      <div class="w-full max-w-[480px] rounded-2xl border border-slate-200 bg-white px-8 py-10 text-center shadow-[0_24px_64px_rgba(15,23,42,0.12)]">
-        <h2 id="agencia-gate-title" class="text-[18px] font-bold tracking-[-0.03em] text-slate-900">ACCESO REQUERIDO: PLAN AGENCIA</h2>
-        <span class="mx-auto mt-5 flex h-11 w-11 items-center justify-center rounded-full bg-slate-100">
-          <svg viewBox="0 0 24 24" class="h-5 w-5 text-slate-400" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-            <rect x="5" y="11" width="14" height="10" rx="2"/>
-            <path d="M8 11V8a4 4 0 0 1 8 0v3"/>
-          </svg>
-        </span>
-        <p class="mx-auto mt-5 max-w-sm text-[14px] leading-relaxed text-slate-500">
-          Esta vista detallada, con reportes de IA y acceso a API, está reservada para el Plan Agencia. Has accedido a la demo. Actualiza ahora para ver tus propios hallazgos completos y desbloquear todas las funciones.
-        </p>
-        <a href="paquetes.html"
-          class="mt-8 inline-flex h-12 items-center justify-center rounded-xl bg-signal px-7 text-[13px] font-semibold tracking-[0.04em] text-white outline-none transition-all duration-200 hover:bg-signal/90 active:scale-95">
-          ACTUALIZAR PLAN AHORA
-        </a>
-      </div>
-    </div>
     </div>
   </main>
 </div>
 
-<template id="empty-lock">
-  <div class="flex min-h-[360px] items-center justify-center rounded-xl border border-slate-200 bg-white px-6 py-16 text-center shadow-sm">
-    <div class="max-w-md">
-      <span class="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-slate-100">
-        <svg viewBox="0 0 24 24" class="h-6 w-6 text-slate-400" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-          <rect x="5" y="11" width="14" height="10" rx="2"/>
-          <path d="M8 11V8a4 4 0 0 1 8 0v3"/>
-        </svg>
-      </span>
-      <p class="mt-5 text-lg font-semibold text-slate-900" data-lock-title>Función exclusiva de Business</p>
-      <p class="mt-2 text-[14px] leading-relaxed text-slate-500" data-lock-body></p>
-      <a href="paquetes.html" data-lock-cta
-        class="mt-6 inline-flex h-11 items-center rounded-xl bg-signal px-5 text-[14px] font-semibold text-white outline-none transition-all duration-200 hover:bg-signal/90 active:scale-95">
-        Hacer upgrade de plan
-      </a>
-    </div>
-  </div>
-</template>
-
 <script type="module">
   import { doc, getDoc, setDoc, serverTimestamp } from 'https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js';
   import { getDb, getFirebaseAuth, signOutCurrentUser } from './auth-client.js';
-  import { fetchUserAccess, planRank } from './permissions.js';
+  import { applyPlanGates, initPlanAccess } from './permissions.js';
 
   const SCAN_ENDPOINT = '/api/v1/scan';
   const SCAN_COLLECTION = 'escaneos';
@@ -297,31 +249,13 @@
     business: 'Business',
     agencia: 'Agencia',
   };
-  const DEMO_REPORT = {
-    domain: 'demo.zonguarn.com',
-    security_score: 47,
-    score_available: true,
-    findings_summary: { critical: 2, high: 4, medium: 3, low: 0, info: 1, total: 10 },
-    findings: [
-      { severity: 'critical', code: 'SSL_CERT_EXPIRED', title: 'El certificado TLS está expirado', module: 'ssl_tls' },
-      { severity: 'critical', code: 'PORT_DB_EXPOSED', title: 'Puerto de base de datos expuesto a internet', module: 'ports' },
-      { severity: 'high', code: 'HSTS_MISSING', title: 'Falta Strict-Transport-Security', module: 'security_headers' },
-      { severity: 'high', code: 'CSP_MISSING', title: 'No hay Content-Security-Policy', module: 'security_headers' },
-      { severity: 'high', code: 'XFO_MISSING', title: 'Falta X-Frame-Options', module: 'security_headers' },
-      { severity: 'high', code: 'TLS_WEAK_PROTOCOL', title: 'El servidor acepta un protocolo TLS débil', module: 'ssl_tls' },
-      { severity: 'medium', code: 'XCTO_MISSING', title: 'Falta X-Content-Type-Options', module: 'security_headers' },
-      { severity: 'medium', code: 'REFERRER_MISSING', title: 'Falta Referrer-Policy', module: 'security_headers' },
-      { severity: 'medium', code: 'PORT_ADMIN_OPEN', title: 'Panel de administración alcanzable', module: 'ports' },
-      { severity: 'info', code: 'SUB_INVENTORY', title: 'Subdominios adicionales enumerados', module: 'subdomains' },
-    ],
-  };
 
   let currentUid = '';
   let userPlan = '';
   let lastDomain = '';
   let lastScore = '—';
+  let lastReport = null;
   let trackedDomains = [];
-  let rescansLeft = 1;
 
   const app = document.getElementById('app');
   const emailNode = document.getElementById('session-email');
@@ -331,9 +265,7 @@
   const rescanBtn = document.getElementById('rescan-btn');
   const addDomainBtn = document.getElementById('add-domain-btn');
   const domainsCaption = document.getElementById('domains-caption');
-  const domainsLocked = document.getElementById('domains-locked');
   const domainList = document.getElementById('domain-list');
-  const lockTpl = document.getElementById('empty-lock');
   const form = document.getElementById('scan-form');
   const input = document.getElementById('domain');
   const scanBtn = document.getElementById('scan-btn');
@@ -342,10 +274,6 @@
   const loadingState = document.getElementById('scan-loading');
   const resultsState = document.getElementById('scan-results');
   const loadingHost = document.getElementById('loading-host');
-
-  function meets(required) {
-    return planRank(userPlan) >= planRank(required);
-  }
 
   function scanDocRef(uid) {
     return doc(getDb(), SCAN_COLLECTION, uid);
@@ -411,16 +339,6 @@
     renderResults(report, domain, { persist: false });
   }
 
-  function fillLock(host, { title, body, cta = 'Hacer upgrade de plan' }) {
-    host.replaceChildren();
-    const node = lockTpl.content.cloneNode(true);
-    node.querySelector('[data-lock-title]').textContent = title;
-    node.querySelector('[data-lock-body]').textContent = body;
-    node.querySelector('[data-lock-cta]').textContent = cta;
-    host.appendChild(node);
-    host.hidden = false;
-  }
-
   function gravityClass(count) {
     return Number(count) > 0 ? 'text-red-600' : 'text-emerald-600';
   }
@@ -434,46 +352,9 @@
     return 'text-emerald-600';
   }
 
-  function setAgenciaPreview(enabled) {
-    const workspace = document.getElementById('workspace');
-    const gate = document.getElementById('agencia-gate');
-    workspace.classList.toggle('is-gated', enabled);
-    gate.hidden = !enabled;
-  }
-
-  function showDemoMatrixIfNeeded() {
-    if (userPlan === 'agencia') return;
-    if (!lastDomain) {
-      renderResults(DEMO_REPORT, DEMO_REPORT.domain, { persist: false });
-    }
-  }
-
-  function applyPlanUi() {
-    badge.textContent = `Plan: ${PLAN_LABEL[userPlan] || userPlan}`;
-
-    const isAgencia = userPlan === 'agencia';
-    const reportesOn = document.getElementById('reportes-unlocked');
-    const reportesOff = document.getElementById('reportes-locked');
-    const apiOn = document.getElementById('api-unlocked');
-    const apiOff = document.getElementById('api-locked');
-
-    reportesOn.hidden = false;
-    reportesOff.hidden = true;
-    apiOn.hidden = false;
-    apiOff.hidden = true;
-    rescanBtn.hidden = false;
-    rescanBtn.textContent = isAgencia
-      ? 'Re-escaneo manual'
-      : 'Re-escaneo manual (1 disponible)';
-    domainsCaption.textContent = 'Hasta 25 dominios en el canal MSP.';
-    addDomainBtn.disabled = false;
-    addDomainBtn.classList.remove('opacity-50', 'pointer-events-none');
-    domainsLocked.hidden = true;
-
-    setAgenciaPreview(!isAgencia);
-  }
-
   function showTab(tab) {
+    const trigger = [...navItems].find((item) => item.getAttribute('data-tab') === tab);
+    if (trigger && trigger.classList.contains('hidden')) tab = 'resumen';
     navItems.forEach((item) => {
       const current = item.getAttribute('data-tab') === tab;
       if (current) item.setAttribute('aria-current', 'page');
@@ -549,10 +430,6 @@
       trackedDomains[exists] = entry;
       return;
     }
-    if (userPlan !== 'agencia' && trackedDomains.length >= 1) {
-      trackedDomains[0] = entry;
-      return;
-    }
     trackedDomains.unshift(entry);
   }
 
@@ -581,6 +458,7 @@
     );
     const findings = Array.isArray(report.findings) ? report.findings : [];
 
+    lastReport = report;
     lastDomain = report.domain || domain;
     lastScore = score === null || score === undefined ? '—' : String(score);
 
@@ -676,10 +554,12 @@
       showDomainError('Indique un dominio válido, por ejemplo empresa.com');
       return;
     }
-    if (userPlan !== 'agencia' && trackedDomains.length >= 1 && trackedDomains[0].domain !== domain) {
-      showTab('dominios');
-      domainsLocked.hidden = false;
-      domainsLocked.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    if (
+      userPlan !== 'agencia'
+      && trackedDomains.length >= 1
+      && trackedDomains[0].domain !== domain
+    ) {
+      showDomainError('Tu plan permite monitorear un dominio. Actualiza a Agencia para añadir otro.');
       return;
     }
     runScan(domain);
@@ -690,12 +570,7 @@
   });
 
   addDomainBtn.addEventListener('click', () => {
-    if (userPlan === 'agencia') {
-      input.focus();
-      return;
-    }
-    domainsLocked.hidden = false;
-    domainsLocked.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    input.focus();
   });
 
   rescanBtn.addEventListener('click', () => {
@@ -703,24 +578,79 @@
       input.focus();
       return;
     }
-    if (userPlan !== 'agencia') {
-      if (rescansLeft <= 0) return;
-      rescansLeft -= 1;
-      rescanBtn.textContent = `Re-escaneo manual (${rescansLeft} disponible)`;
-      if (!rescansLeft) {
-        rescanBtn.disabled = true;
-        rescanBtn.classList.add('opacity-50');
-      }
-    }
     runScan(lastDomain);
   });
 
-  document.getElementById('download-pdf').addEventListener('click', (event) => {
+  document.getElementById('download-pdf').addEventListener('click', async (event) => {
     const button = event.currentTarget;
+    const statusNode = document.getElementById('pdf-status');
+    const user = getFirebaseAuth().currentUser;
+    if (!user || !lastReport) {
+      statusNode.textContent = 'Realice un escaneo antes de generar el reporte.';
+      return;
+    }
+
+    button.disabled = true;
     button.textContent = 'Generando PDF…';
-    window.setTimeout(() => {
+    statusNode.textContent = '';
+    try {
+      const idToken = await user.getIdToken();
+      const findings = (Array.isArray(lastReport.findings) ? lastReport.findings : [])
+        .map((finding) => ({
+          finding_code: finding.finding_code || finding.code || '',
+          module: finding.module || 'unknown',
+          severity: finding.severity || 'info',
+          title: finding.title || finding.finding_code || finding.code || 'Hallazgo',
+          evidence: finding.evidence || {},
+          owasp_reference: finding.owasp_reference || '',
+        }))
+        .filter((finding) => finding.finding_code);
+      const response = await fetch('/api/v1/report/pdf', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/pdf',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          domain: lastReport.domain || lastDomain,
+          security_score: lastReport.score_available === false
+            ? null
+            : lastReport.security_score,
+          tenant_id: lastReport.tenant_id || null,
+          domain_id: lastReport.domain_id || null,
+          scan_id: lastReport.scan_id || null,
+          findings,
+        }),
+      });
+      if (!response.ok) {
+        const errorPayload = await response.json().catch(() => null);
+        throw new Error(
+          (errorPayload && errorPayload.detail)
+          || `No se pudo generar el PDF (${response.status}).`,
+        );
+      }
+
+      const blob = await response.blob();
+      const disposition = response.headers.get('Content-Disposition') || '';
+      const match = disposition.match(/filename="([^"]+)"/i);
+      const filename = match ? match[1] : `zonguarn-${lastDomain || 'reporte'}.pdf`;
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      statusNode.textContent = 'Reporte generado correctamente.';
+    } catch (error) {
+      console.error('Error al generar PDF:', error);
+      statusNode.textContent = error.message || 'No se pudo generar el reporte.';
+    } finally {
+      button.disabled = false;
       button.textContent = 'Descargar PDF';
-    }, 900);
+    }
   });
 
   async function signOutAndLeave() {
@@ -761,51 +691,44 @@
     return PLAN_LABEL[plan] ? plan : '';
   }
 
+  function applyPlanCopy() {
+    badge.textContent = `Plan: ${PLAN_LABEL[userPlan] || 'Starter'}`;
+    domainsCaption.textContent = userPlan === 'agencia'
+      ? 'Hasta 25 dominios en el canal MSP.'
+      : '1 dominio incluido en este plan.';
+    rescanBtn.textContent = userPlan === 'agencia'
+      ? 'Re-escaneo manual'
+      : 'Re-escaneo manual (1 disponible)';
+  }
+
   function revealSignedInShell(user) {
     emailNode.textContent = (user && (user.email || user.displayName)) || '';
-    applyPlanUi();
-    showDemoMatrixIfNeeded();
+    userPlan = 'starter';
+    applyPlanGates(userPlan);
+    applyPlanCopy();
+    renderDomains();
+    showScanView('empty');
     showTab('resumen');
     app.classList.remove('hidden');
   }
 
-  async function fetchProfileFromFirestore(user) {
-    const docSnap = await getDoc(doc(getDb(), 'users', user.uid));
-    if (docSnap.exists()) {
-      const data = docSnap.data() || {};
-      if (normalizePlan(data.plan)) return data;
-    }
-    const access = await fetchUserAccess(user);
-    if (access && normalizePlan(access.plan)) return access;
-    return docSnap.exists() ? (docSnap.data() || {}) : null;
-  }
-
-  async function fetchProfileFromApi(idToken) {
-    const response = await fetch('/api/v1/users/me', {
-      headers: {
-        Accept: 'application/json',
-        Authorization: 'Bearer ' + idToken,
-      },
-    });
-    const payload = await response.json().catch(() => null);
-    console.info('[Zonguarn] GET /api/v1/users/me', {
-      status: response.status,
-      ok: response.ok,
-      payload,
-    });
-    return { ok: response.ok, status: response.status, payload };
-  }
-
-  async function openDashboard(data, user) {
+  async function openDashboard(user) {
     currentUid = user.uid;
-    userPlan = normalizePlan(data.plan);
-    emailNode.textContent = user.email || data.email || user.displayName || '';
-    applyPlanUi();
+    userPlan = normalizePlan(await initPlanAccess(user)) || 'starter';
+    const userSnap = await getDoc(doc(getDb(), 'users', user.uid));
+    const data = userSnap.exists() ? (userSnap.data() || {}) : {};
+    emailNode.textContent = user.email || (data && data.email) || user.displayName || '';
+    applyPlanCopy();
     showTab('resumen');
-    const stored = await fetchLatestScan(user.uid, data);
-    if (stored) restoreScan(stored);
-    else if (userPlan !== 'agencia') showDemoMatrixIfNeeded();
-    else {
+    try {
+      const stored = await fetchLatestScan(user.uid, data || {});
+      if (stored) restoreScan(stored);
+      else {
+        renderDomains();
+        showScanView('empty');
+      }
+    } catch (error) {
+      logSubscriptionError(error, 'scan');
       renderDomains();
       showScanView('empty');
     }
@@ -818,51 +741,11 @@
       return;
     }
 
-    const auth = getFirebaseAuth();
-    const currentUser = auth.currentUser || user;
-
     try {
-      const idToken = await currentUser.getIdToken();
-      let data = null;
-
-      try {
-        data = await fetchProfileFromFirestore(currentUser);
-      } catch (error) {
-        logSubscriptionError(error, 'firestore');
-      }
-
-      if (normalizePlan(data && data.plan)) {
-        await openDashboard(data, currentUser);
-        return;
-      }
-
-      let api = await fetchProfileFromApi(idToken);
-      if (api.status === 401) {
-        const freshToken = await currentUser.getIdToken(true);
-        api = await fetchProfileFromApi(freshToken);
-      }
-
-      if (api.ok && normalizePlan(api.payload && api.payload.plan)) {
-        await openDashboard(api.payload, currentUser);
-        return;
-      }
-
-      if (api.status === 404) {
-        window.location.href = 'paquetes.html';
-        return;
-      }
-
-      const apiError = new Error(
-        (api.payload && (api.payload.detail || api.payload.error)) || `HTTP ${api.status}`,
-      );
-      apiError.status = api.status;
-      apiError.payload = api.payload;
-      apiError.code = (api.payload && api.payload.error) || `http_${api.status}`;
-      logSubscriptionError(apiError, 'api');
-      revealSignedInShell(currentUser);
+      await openDashboard(user);
     } catch (error) {
       logSubscriptionError(error, 'session');
-      revealSignedInShell(currentUser);
+      revealSignedInShell(user);
     }
   });
 </script>

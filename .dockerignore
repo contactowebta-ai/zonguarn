@@ -20,6 +20,9 @@ htmlcov/
 tests/
 test_*.py
 
+# Material de marca: solo se usa en el frontend estatico, no en la API
+Logo Zonguarn/
+
 # Git, IDE y sistema operativo
 .git/
 .gitignore

@@ -41,8 +41,9 @@ from orchestrator import DomainScanReport, ModuleOutcome
 SCAN_URL = "/api/v1/scan"
 TRANSLATE_URL = "/api/v1/translate"
 STRIPE_WEBHOOK_URL = "/api/v1/webhook/stripe"
-CREATE_SESSION_URL = "/api/v1/checkout/create-session"
+CHECKOUT_SESSION_URL = "/api/v1/checkout/session"
 USERS_ME_URL = "/api/v1/users/me"
+REPORT_PDF_URL = "/api/v1/report/pdf"
 
 # Varias pruebas provocan errores a proposito y el manejador los registra con su
 # traza. Silenciar el logger deja legible la salida de la suite.
@@ -341,10 +342,49 @@ class TestTranslateEndpoint(_ApiTestCase):
     def setUp(self) -> None:
         main.TRANSLATION_CACHE.clear()
         super().setUp()
+        self.auth_patcher = mock.patch.object(
+            main,
+            "verify_firebase_id_token",
+            return_value={"uid": "uid-active", "email": "owner@empresa.com"},
+        )
+        self.profile_patcher = mock.patch.object(
+            main,
+            "get_user_profile",
+            return_value={
+                "plan": "business",
+                "subscriptionStatus": "active",
+            },
+        )
+        self.auth_mock = self.auth_patcher.start()
+        self.profile_mock = self.profile_patcher.start()
+        self.client.headers["Authorization"] = "Bearer firebase-token"
 
     def tearDown(self) -> None:
         main.TRANSLATION_CACHE.clear()
+        self.profile_patcher.stop()
+        self.auth_patcher.stop()
         super().tearDown()
+
+    def test_requiere_bearer(self):
+        del self.client.headers["Authorization"]
+        response = self.client.post(
+            TRANSLATE_URL,
+            json=_translation_payload("HDR_HSTS_MISSING"),
+        )
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.json()["error"], "unauthenticated")
+
+    def test_requiere_plan_activo(self):
+        self.profile_mock.return_value = {
+            "plan": "business",
+            "subscriptionStatus": "canceled",
+        }
+        response = self.client.post(
+            TRANSLATE_URL,
+            json=_translation_payload("HDR_HSTS_MISSING"),
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.json()["error"], "forbidden")
 
     def test_devuelve_200_con_las_traducciones(self):
         translator = mock.AsyncMock(
@@ -389,12 +429,15 @@ class TestTranslateEndpoint(_ApiTestCase):
         translator.assert_awaited_once()
 
     def test_un_hit_parcial_envia_solo_los_codigos_faltantes(self):
-        main.TRANSLATION_CACHE["HDR_HSTS_MISSING"] = {
+        payload = _translation_payload("HDR_HSTS_MISSING", "SSL_CERT_EXPIRED")
+        parsed = main.TranslateRequest.model_validate(payload)
+        _, cache_keys = main._translation_cache_keys(parsed)
+        main._translation_cache_set(cache_keys["HDR_HSTS_MISSING"], {
             "finding_code": "HDR_HSTS_MISSING",
             "titulo_amigable": "En cache",
             "impacto_negocio": "Impacto cacheado.",
             "plan_de_accion": ["Paso cacheado."],
-        }
+        })
         translator = mock.AsyncMock(
             return_value=_translation_result("SSL_CERT_EXPIRED")
         )
@@ -404,7 +447,7 @@ class TestTranslateEndpoint(_ApiTestCase):
         ):
             response = self.client.post(
                 TRANSLATE_URL,
-                json=_translation_payload("HDR_HSTS_MISSING", "SSL_CERT_EXPIRED"),
+                json=payload,
             )
 
         self.assertEqual(response.status_code, 200)
@@ -466,7 +509,53 @@ class TestTranslateEndpoint(_ApiTestCase):
             self.client.post(TRANSLATE_URL, json=payload)
 
         self.assertEqual(translator.await_count, 2)
-        self.assertNotIn("HDR_HSTS_MISSING", main.TRANSLATION_CACHE)
+        self.assertEqual(len(main.TRANSLATION_CACHE), 0)
+
+    def test_mismo_codigo_con_evidencia_distinta_no_comparte_cache(self):
+        translator = mock.AsyncMock(
+            return_value=_translation_result("HDR_HSTS_MISSING")
+        )
+        first_payload = _translation_payload("HDR_HSTS_MISSING")
+        second_payload = _translation_payload("HDR_HSTS_MISSING")
+        first_payload["findings"][0]["evidence"] = {"host": "cliente-a.com"}
+        second_payload["findings"][0]["evidence"] = {"host": "cliente-b.com"}
+
+        with mock.patch.object(
+            main, "translate_findings_to_business_async", translator
+        ):
+            first = self.client.post(TRANSLATE_URL, json=first_payload)
+            second = self.client.post(TRANSLATE_URL, json=second_payload)
+
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(translator.await_count, 2)
+        self.assertEqual(len(main.TRANSLATION_CACHE), 2)
+
+    def test_evidencia_canonica_ignora_el_orden_de_claves(self):
+        translator = mock.AsyncMock(
+            return_value=_translation_result("HDR_HSTS_MISSING")
+        )
+        first_payload = _translation_payload("HDR_HSTS_MISSING")
+        second_payload = _translation_payload("HDR_HSTS_MISSING")
+        first_payload["findings"][0]["evidence"] = {"b": 2, "a": 1}
+        second_payload["findings"][0]["evidence"] = {"a": 1, "b": 2}
+
+        with mock.patch.object(
+            main, "translate_findings_to_business_async", translator
+        ):
+            self.client.post(TRANSLATE_URL, json=first_payload)
+            self.client.post(TRANSLATE_URL, json=second_payload)
+
+        translator.assert_awaited_once()
+
+    def test_lru_expulsa_la_entrada_menos_reciente(self):
+        with mock.patch.object(main, "TRANSLATION_CACHE_MAX_SIZE", 2):
+            main._translation_cache_set("a", {"finding_code": "A"})
+            main._translation_cache_set("b", {"finding_code": "B"})
+            self.assertIsNotNone(main._translation_cache_get("a"))
+            main._translation_cache_set("c", {"finding_code": "C"})
+
+        self.assertEqual(list(main.TRANSLATION_CACHE), ["a", "c"])
 
     def test_payload_sin_hallazgos_es_400(self):
         response = self.client.post(
@@ -567,7 +656,8 @@ class TestConcurrencyLimit(unittest.TestCase):
             return _report()
 
         with mock.patch.object(main, "scan_domain_async", escaneo_lento), \
-             mock.patch.object(main, "MAX_CONCURRENT_SCANS", 2):
+             mock.patch.object(main, "MAX_CONCURRENT_SCANS", 2), \
+             mock.patch.object(main, "SCAN_RATE_LIMIT_REQUESTS", 100):
             with TestClient(main.app) as client:
                 import concurrent.futures
 
@@ -591,6 +681,38 @@ class TestConcurrencyLimit(unittest.TestCase):
                 with TestClient(main.app) as client:
                     respuesta = client.post(SCAN_URL, json={"domain": "ejemplo.com"})
                     self.assertEqual(respuesta.status_code, 200)
+
+
+class TestScanRateLimit(unittest.TestCase):
+    def test_rechaza_antes_de_saturar_el_motor(self):
+        scanner = mock.AsyncMock(return_value=_report())
+        with mock.patch.object(main, "scan_domain_async", scanner), \
+             mock.patch.object(main, "SCAN_RATE_LIMIT_REQUESTS", 2):
+            with TestClient(main.app) as client:
+                first = client.post(SCAN_URL, json={"domain": "ejemplo.com"})
+                second = client.post(SCAN_URL, json={"domain": "ejemplo.com"})
+                rejected = client.post(SCAN_URL, json={"domain": "ejemplo.com"})
+
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(rejected.status_code, 429)
+        self.assertEqual(rejected.json()["error"], "rate_limited")
+        self.assertEqual(scanner.await_count, 2)
+
+    def test_la_ventana_expira(self):
+        scanner = mock.AsyncMock(return_value=_report())
+        with mock.patch.object(main, "scan_domain_async", scanner), \
+             mock.patch.object(main, "SCAN_RATE_LIMIT_REQUESTS", 2), \
+             mock.patch.object(main, "SCAN_RATE_LIMIT_WINDOW_SECONDS", 60.0), \
+             mock.patch.object(main, "_rate_limit_now", side_effect=[0.0, 1.0, 61.1]):
+            with TestClient(main.app) as client:
+                responses = [
+                    client.post(SCAN_URL, json={"domain": "ejemplo.com"})
+                    for _ in range(3)
+                ]
+
+        self.assertTrue(all(response.status_code == 200 for response in responses))
+        self.assertEqual(scanner.await_count, 3)
 
 
 # ---------------------------------------------------------------------------
@@ -620,60 +742,127 @@ class TestHealth(_ApiTestCase):
 
 
 class TestCreateCheckoutSession(unittest.TestCase):
-    def test_sin_clave_secreta_es_503(self):
-        with mock.patch.dict(os.environ, {"STRIPE_SECRET_KEY": ""}, clear=False):
+    PAYLOAD = {
+        "productId": "prod_business",
+        "priceId": "",
+        "customerEmail": "pago@empresa.com",
+        "successUrl": "https://app.example/dashboard.html?checkout=success",
+        "cancelUrl": "https://app.example/paquetes.html?checkout=cancel",
+    }
+
+    def test_sin_bearer_es_401(self):
+        with TestClient(main.app) as client:
+            respuesta = client.post(CHECKOUT_SESSION_URL, json=self.PAYLOAD)
+        self.assertEqual(respuesta.status_code, 401)
+
+    def test_usa_uid_email_y_urls_dinamicas(self):
+        checkout = {
+            "sessionId": "cs_test",
+            "url": "https://checkout.stripe.com/c/pay/cs_test",
+        }
+        with mock.patch.object(
+            main,
+            "verify_firebase_id_token",
+            return_value={"uid": "uid-1", "email": "token@empresa.com"},
+        ), mock.patch.object(
+            main, "create_checkout_session", return_value=checkout
+        ) as create:
             with TestClient(main.app) as client:
                 respuesta = client.post(
-                    CREATE_SESSION_URL,
-                    json={"price_id": "price_abc", "customer_email": "pago@empresa.com"},
+                    CHECKOUT_SESSION_URL,
+                    headers={"Authorization": "Bearer firebase-token"},
+                    json=self.PAYLOAD,
                 )
-        self.assertEqual(respuesta.status_code, 503)
 
-    def test_devuelve_la_url_de_checkout(self):
-        session = mock.Mock()
-        session.url = "https://checkout.stripe.com/c/pay/cs_test"
-        with mock.patch.dict(os.environ, {"STRIPE_SECRET_KEY": "sk_test_x"}):
-            with mock.patch.object(main.stripe.Price, "retrieve", return_value={"type": "recurring", "product": "prod_biz"}):
-                with mock.patch.object(main.stripe.checkout.Session, "create", return_value=session) as create:
-                    with TestClient(main.app) as client:
-                        respuesta = client.post(
-                            CREATE_SESSION_URL,
-                            json={
-                                "price_id": "price_business",
-                                "customer_email": "pago@empresa.com",
-                            },
-                        )
         self.assertEqual(respuesta.status_code, 200)
-        self.assertEqual(respuesta.json(), {"url": "https://checkout.stripe.com/c/pay/cs_test"})
-        kwargs = create.call_args.kwargs
-        self.assertEqual(kwargs["mode"], "subscription")
-        self.assertEqual(kwargs["customer_email"], "pago@empresa.com")
-        self.assertEqual(kwargs["success_url"], main.CHECKOUT_SUCCESS_URL)
-        self.assertEqual(kwargs["cancel_url"], main.CHECKOUT_CANCEL_URL)
+        self.assertEqual(respuesta.json(), checkout)
+        create.assert_called_once_with(
+            uid="uid-1",
+            customer_email="pago@empresa.com",
+            product_id="prod_business",
+            price_id="",
+            success_url="https://app.example/dashboard.html?checkout=success",
+            cancel_url="https://app.example/paquetes.html?checkout=cancel",
+        )
 
-    def test_starter_usa_pago_unico(self):
-        session = mock.Mock()
-        session.url = "https://checkout.stripe.com/c/pay/cs_starter"
-        with mock.patch.dict(os.environ, {"STRIPE_SECRET_KEY": "sk_test_x"}):
-            with mock.patch.object(
-                main.stripe.Product,
-                "retrieve",
-                return_value={"default_price": "price_starter"},
-            ):
-                with mock.patch.object(main.stripe.checkout.Session, "create", return_value=session) as create:
-                    with TestClient(main.app) as client:
-                        respuesta = client.post(
-                            CREATE_SESSION_URL,
-                            json={
-                                "price_id": main.STARTER_PRODUCT_ID,
-                                "customer_email": "pago@empresa.com",
-                            },
-                        )
+    def test_endpoint_obsoleto_ya_no_existe(self):
+        with TestClient(main.app) as client:
+            respuesta = client.post(
+                "/api/v1/checkout/create-session",
+                json={"price_id": "price_old", "customer_email": "x@example.com"},
+            )
+        self.assertEqual(respuesta.status_code, 404)
+
+
+class TestReportPdf(unittest.TestCase):
+    PAYLOAD = {
+        "domain": "empresa.com",
+        "security_score": 55,
+        "findings": [
+            {
+                "finding_code": "SSL_CERT_EXPIRED",
+                "module": "ssl_tls",
+                "severity": "critical",
+                "title": "Certificado expirado",
+                "evidence": {"not_after": "2026-01-01"},
+                "owasp_reference": "OWASP ASVS 9.1.1",
+            }
+        ],
+    }
+
+    def test_requiere_bearer(self):
+        with TestClient(main.app) as client:
+            respuesta = client.post(REPORT_PDF_URL, json=self.PAYLOAD)
+        self.assertEqual(respuesta.status_code, 401)
+
+    def test_traduce_y_devuelve_pdf(self):
+        translations = [
+            {
+                "finding_code": "SSL_CERT_EXPIRED",
+                "titulo_amigable": "Certificado no válido",
+                "impacto_negocio": "Los clientes reciben advertencias.",
+                "plan_de_accion": ["Renovar el certificado."],
+            }
+        ]
+
+        def fake_pdf(report_data, translations_data, output_path):
+            self.assertEqual(report_data["domain"], "empresa.com")
+            self.assertEqual(translations_data, translations)
+            with open(output_path, "wb") as output:
+                output.write(b"%PDF-1.7 test")
+            return output_path
+
+        with mock.patch.object(
+            main,
+            "verify_firebase_id_token",
+            return_value={"uid": "uid-1", "email": "owner@empresa.com"},
+        ), mock.patch.object(
+            main,
+            "_translate_payload",
+            new=mock.AsyncMock(return_value=translations),
+        ) as translate_mock, mock.patch.object(
+            main,
+            "generate_executive_pdf",
+            side_effect=fake_pdf,
+        ):
+            with TestClient(main.app) as client:
+                respuesta = client.post(
+                    REPORT_PDF_URL,
+                    headers={"Authorization": "Bearer firebase-token"},
+                    json=self.PAYLOAD,
+                )
+
         self.assertEqual(respuesta.status_code, 200)
-        self.assertEqual(create.call_args.kwargs["mode"], "payment")
+        self.assertEqual(respuesta.headers["content-type"], "application/pdf")
+        self.assertIn(
+            'filename="zonguarn-empresa.com.pdf"',
+            respuesta.headers["content-disposition"],
+        )
+        self.assertEqual(respuesta.content, b"%PDF-1.7 test")
+        translated_payload = translate_mock.await_args.args[1]
         self.assertEqual(
-            create.call_args.kwargs["line_items"],
-            [{"price": "price_starter", "quantity": 1}],
+            translated_payload.findings[0].finding_code,
+            "SSL_CERT_EXPIRED",
         )
 
 

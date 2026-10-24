@@ -4,6 +4,7 @@ import {
   createUserWithEmailAndPassword,
   getAuth,
   onAuthStateChanged,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
@@ -19,7 +20,6 @@ import {
   setDoc,
 } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
 import { firebaseConfig, isFirebaseConfigured } from "./firebase-config.js";
-import { getStripe } from "./stripe-prices.js";
 
 const DASHBOARD = "dashboard.html";
 const CHECKOUT = "paquetes.html";
@@ -139,7 +139,8 @@ export async function startCheckoutSession(catalogId) {
   }
 
   const token = await user.getIdToken();
-  const origin = window.location.origin;
+  const successUrl = new URL("dashboard.html?checkout=success", window.location.href).href;
+  const cancelUrl = new URL("paquetes.html?checkout=cancel", window.location.href).href;
   const productId = String(catalogId || "").startsWith("prod_") ? catalogId : "";
   const priceId = String(catalogId || "").startsWith("price_") ? catalogId : "";
   const response = await fetch("/api/v1/checkout/session", {
@@ -153,8 +154,8 @@ export async function startCheckoutSession(catalogId) {
       productId,
       priceId,
       customerEmail: user.email || "",
-      successUrl: `${origin}/dashboard.html?checkout=success`,
-      cancelUrl: `${origin}/paquetes.html?checkout=cancel`,
+      successUrl,
+      cancelUrl,
     }),
   });
   const data = await response.json().catch(() => null);
@@ -163,13 +164,11 @@ export async function startCheckoutSession(catalogId) {
     error.code = data?.error || String(response.status);
     throw error;
   }
-  if (!data?.sessionId) {
-    throw new Error("Stripe no devolvió una sesión de pago.");
+  if (!data?.sessionId || !data?.url) {
+    throw new Error("Stripe no devolvió una sesión de pago válida.");
   }
 
-  const stripe = await getStripe();
-  const { error } = await stripe.redirectToCheckout({ sessionId: data.sessionId });
-  if (error) throw error;
+  window.location.assign(data.url);
 }
 
 export async function signUpWithEmail({ name, company, email, password }) {
@@ -209,10 +208,18 @@ export async function signInWithGoogle() {
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: "select_account" });
   const credential = await signInWithPopup(auth, provider);
-  ensureUserProfile(credential.user).catch((error) => {
-    console.error("Detalle del error de Auth:", error);
-  });
+  await ensureUserProfile(credential.user);
   return credential;
+}
+
+export async function requestPasswordReset(email) {
+  const normalizedEmail = String(email || "").trim();
+  if (!normalizedEmail) {
+    const error = new Error("email-required");
+    error.code = "auth/email-required";
+    throw error;
+  }
+  await sendPasswordResetEmail(getFirebaseAuth(), normalizedEmail);
 }
 
 export function bindAuthUi({ form, googleButton, errorNode, submitButton, onSubmit }) {

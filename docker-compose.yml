@@ -9,4 +9,11 @@ services:
       # Docker Compose lee automaticamente el archivo .env de este directorio.
       # Nunca escriba la clave real en este archivo versionado.
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      # Stripe: clave secreta para checkout y firma de verificacion de webhooks.
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      # Firebase Admin: JSON completo de la cuenta de servicio en una sola linea.
+      FIREBASE_SERVICE_ACCOUNT_JSON: ${FIREBASE_SERVICE_ACCOUNT_JSON:-}
+      # Origenes del frontend autorizados por CORS, separados por coma.
+      ZONGUARN_CORS_ORIGINS: ${ZONGUARN_CORS_ORIGINS:-http://localhost:8000,http://127.0.0.1:8000,http://localhost:5500,http://127.0.0.1:5500}
     restart: unless-stopped

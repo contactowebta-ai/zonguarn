@@ -130,7 +130,10 @@
           placeholder="••••••••"
           class="mt-2 h-12 w-full rounded-xl border border-line bg-paper px-4 text-[15px] tracking-[-0.01em] text-ink outline-none transition placeholder:text-faint focus:border-signal focus:ring-2 focus:ring-signal/20">
         <p class="mt-2.5 text-right">
-          <a href="#" class="text-[12px] font-medium text-faint outline-none transition hover:text-muted focus-visible:text-ink">¿Olvidaste tu contraseña?</a>
+          <button type="button" id="reset-password"
+            class="text-[12px] font-medium text-faint outline-none transition hover:text-muted focus-visible:text-ink">
+            ¿Olvidaste tu contraseña?
+          </button>
         </p>
       </div>
 
@@ -139,6 +142,7 @@
         Iniciar sesión
       </button>
       <p id="auth-error" role="alert" hidden class="mt-4 rounded-xl border border-signal/20 bg-signal/5 px-4 py-3 text-[13px] leading-relaxed text-signal"></p>
+      <p id="auth-status" role="status" hidden class="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-[13px] leading-relaxed text-emerald-700"></p>
     </form>
 
     <p class="mt-8 text-center text-[14px] text-muted">
@@ -150,8 +154,11 @@
 </main>
 
 <script type="module">
-  import { GoogleAuthProvider, signInWithPopup } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js";
-  import { bindAuthUi, getFirebaseAuth, signInWithEmail } from './auth-client.js';
+  import {
+    bindAuthUi,
+    requestPasswordReset,
+    signInWithEmail,
+  } from './auth-client.js';
 
   document.querySelectorAll('[data-anim]').forEach((el) => el.classList.add('is-in'));
 
@@ -159,6 +166,7 @@
 
   bindAuthUi({
     form: document.getElementById('login-form'),
+    googleButton,
     errorNode: document.getElementById('auth-error'),
     submitButton: document.getElementById('login-submit'),
     onSubmit: () => signInWithEmail({
@@ -167,21 +175,28 @@
     }),
   });
 
-  googleButton.addEventListener('click', () => {
-    const auth = getFirebaseAuth();
-    const provider = new GoogleAuthProvider();
-    provider.setCustomParameters({ prompt: 'select_account' });
-    googleButton.disabled = true;
-    googleButton.classList.add('opacity-60');
-    signInWithPopup(auth, provider)
-      .then((result) => {
-        window.location.href = 'dashboard.html';
-      })
-      .catch((error) => {
-        console.error(error);
-        googleButton.disabled = false;
-        googleButton.classList.remove('opacity-60');
-      });
+  document.getElementById('reset-password').addEventListener('click', async () => {
+    const email = document.getElementById('email').value.trim();
+    const errorNode = document.getElementById('auth-error');
+    const statusNode = document.getElementById('auth-status');
+    errorNode.hidden = true;
+    statusNode.hidden = true;
+
+    if (!email) {
+      errorNode.textContent = 'Escribe tu correo para enviarte el enlace de recuperación.';
+      errorNode.hidden = false;
+      return;
+    }
+
+    try {
+      await requestPasswordReset(email);
+      statusNode.textContent = 'Te enviamos un enlace para restablecer tu contraseña.';
+      statusNode.hidden = false;
+    } catch (error) {
+      console.error('No se pudo enviar el correo de recuperación:', error);
+      errorNode.textContent = 'No se pudo enviar el enlace. Verifica el correo e intenta de nuevo.';
+      errorNode.hidden = false;
+    }
   });
 </script>
 </body>
