@@ -9,10 +9,18 @@ Ejecutar: python -m unittest test_pdf_generator -v
 
 from __future__ import annotations
 
+import base64
+import socket
+import sys
 import tempfile
+import threading
+import time
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
+
+import httpx
 
 import pdf_generator
 
@@ -184,6 +192,232 @@ class TestPdfExport(unittest.TestCase):
             pdf_generator.generate_executive_pdf(
                 _report(), _translations(), "reporte.html"
             )
+
+
+# ---------------------------------------------------------------------------
+# url_fetcher seguro (SSRF)
+# ---------------------------------------------------------------------------
+
+PNG_BYTES = b"\x89PNG\r\n\x1a\nfake"
+PNG_DATA_URI = "data:image/png;base64," + base64.b64encode(PNG_BYTES).decode()
+
+
+def _resolves_to(*ips: str):
+    """Doble de getaddrinfo que devuelve siempre `ips`."""
+
+    def fake(host, port, *args, **kwargs):
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, port)) for ip in ips]
+
+    return fake
+
+
+def _transport(handler):
+    calls: list[httpx.Request] = []
+
+    def wrapped(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return handler(request)
+
+    return httpx.MockTransport(wrapped), calls
+
+
+def _png_response(request: httpx.Request) -> httpx.Response:
+    return httpx.Response(200, headers={"Content-Type": "image/png"}, content=PNG_BYTES)
+
+
+class TestFetchPdfResource(unittest.TestCase):
+    def _patch_dns(self, fake):
+        patcher = mock.patch.object(pdf_generator.socket, "getaddrinfo", side_effect=fake)
+        mocked = patcher.start()
+        self.addCleanup(patcher.stop)
+        return mocked
+
+    def test_timeout_por_defecto_es_3_segundos(self):
+        self.assertEqual(pdf_generator.REMOTE_FETCH_TIMEOUT_SECONDS, 3.0)
+
+    def test_data_image_se_decodifica_sin_red(self):
+        dns = self._patch_dns(_resolves_to("93.184.216.34"))
+        resource = pdf_generator.fetch_pdf_resource(PNG_DATA_URI)
+        self.assertEqual(resource.body, PNG_BYTES)
+        self.assertEqual(resource.mime_type, "image/png")
+        dns.assert_not_called()
+
+    def test_esquemas_no_permitidos(self):
+        dns = self._patch_dns(_resolves_to("93.184.216.34"))
+        for url in (
+            "file:///etc/passwd",
+            "file:///C:/Windows/win.ini",
+            "logo.png",
+            "../secrets.txt",
+            "ftp://cdn.acme.com/logo.png",
+            "gopher://127.0.0.1:6379/_INFO",
+            "data:text/html;base64,PGgxPmhpPC9oMT4=",
+            "data:application/pdf;base64,JVBERg==",
+            "",
+        ):
+            with self.subTest(url=url):
+                with self.assertRaises(ValueError):
+                    pdf_generator.fetch_pdf_resource(url)
+        dns.assert_not_called()
+
+    def test_ips_no_publicas_se_rechazan_antes_de_conectar(self):
+        transport, calls = _transport(_png_response)
+        for ip in ("127.0.0.1", "10.0.0.5", "192.168.1.10", "169.254.169.254", "::1", "fd00::1"):
+            with self.subTest(ip=ip):
+                self._patch_dns(_resolves_to(ip))
+                with self.assertRaisesRegex(ValueError, "no pública"):
+                    pdf_generator.fetch_pdf_resource(
+                        "https://logo.acme.com/a.png", transport=transport
+                    )
+        self.assertEqual(calls, [])
+
+    def test_una_sola_ip_privada_entre_varias_basta_para_rechazar(self):
+        self._patch_dns(_resolves_to("93.184.216.34", "10.0.0.5"))
+        transport, calls = _transport(_png_response)
+        with self.assertRaises(ValueError):
+            pdf_generator.fetch_pdf_resource("https://logo.acme.com/a.png", transport=transport)
+        self.assertEqual(calls, [])
+
+    def test_dns_lento_se_abandona_por_timeout(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        def slow(*args, **kwargs):
+            release.wait(5)
+            return _resolves_to("93.184.216.34")(*args, **kwargs)
+
+        self._patch_dns(slow)
+        started = time.monotonic()
+        with self.assertRaisesRegex(ValueError, "DNS"):
+            pdf_generator.assert_public_host("lento.acme.com", 443, timeout=0.1)
+        self.assertLess(time.monotonic() - started, 2)
+
+    def test_dns_fallido_se_rechaza(self):
+        self._patch_dns(mock.Mock(side_effect=socket.gaierror("NXDOMAIN")))
+        with self.assertRaisesRegex(ValueError, "resolver"):
+            pdf_generator.assert_public_host("no-existe.acme.com", 443)
+
+    def test_descarga_imagen_publica(self):
+        self._patch_dns(_resolves_to("93.184.216.34"))
+        transport, calls = _transport(_png_response)
+        resource = pdf_generator.fetch_pdf_resource(
+            "https://logo.acme.com/a.png", transport=transport
+        )
+        self.assertEqual(resource.body, PNG_BYTES)
+        self.assertEqual(resource.mime_type, "image/png")
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0].headers["accept"], "image/*")
+
+    def test_contenido_que_no_es_imagen_se_rechaza(self):
+        self._patch_dns(_resolves_to("93.184.216.34"))
+        transport, _ = _transport(
+            lambda request: httpx.Response(
+                200, headers={"Content-Type": "text/html"}, content=b"<html></html>"
+            )
+        )
+        with self.assertRaisesRegex(ValueError, "imagen"):
+            pdf_generator.fetch_pdf_resource("https://logo.acme.com/a.png", transport=transport)
+
+    def test_respuesta_no_200_se_rechaza(self):
+        self._patch_dns(_resolves_to("93.184.216.34"))
+        transport, _ = _transport(lambda request: httpx.Response(404))
+        with self.assertRaisesRegex(ValueError, "404"):
+            pdf_generator.fetch_pdf_resource("https://logo.acme.com/a.png", transport=transport)
+
+    def test_imagen_demasiado_grande_se_corta(self):
+        self._patch_dns(_resolves_to("93.184.216.34"))
+        transport, _ = _transport(_png_response)
+        with mock.patch.object(pdf_generator, "_MAX_RESOURCE_BYTES", 4):
+            with self.assertRaisesRegex(ValueError, "tamaño"):
+                pdf_generator.fetch_pdf_resource(
+                    "https://logo.acme.com/a.png", transport=transport
+                )
+
+    def test_redireccion_hacia_red_interna_se_rechaza(self):
+        def dns(host, port, *args, **kwargs):
+            ip = "127.0.0.1" if host == "interno.acme.com" else "93.184.216.34"
+            return _resolves_to(ip)(host, port)
+
+        self._patch_dns(dns)
+        transport, calls = _transport(
+            lambda request: httpx.Response(
+                302, headers={"Location": "http://interno.acme.com/admin.png"}
+            )
+        )
+        with self.assertRaisesRegex(ValueError, "no pública"):
+            pdf_generator.fetch_pdf_resource("https://logo.acme.com/a.png", transport=transport)
+        self.assertEqual(len(calls), 1)
+
+    def test_redireccion_publica_se_sigue(self):
+        self._patch_dns(_resolves_to("93.184.216.34"))
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/viejo.png":
+                return httpx.Response(301, headers={"Location": "/nuevo.png"})
+            return _png_response(request)
+
+        transport, calls = _transport(handler)
+        resource = pdf_generator.fetch_pdf_resource(
+            "https://logo.acme.com/viejo.png", transport=transport
+        )
+        self.assertEqual(resource.url, "https://logo.acme.com/nuevo.png")
+        self.assertEqual(len(calls), 2)
+
+    def test_demasiadas_redirecciones(self):
+        self._patch_dns(_resolves_to("93.184.216.34"))
+        transport, calls = _transport(
+            lambda request: httpx.Response(302, headers={"Location": "/otra.png"})
+        )
+        with self.assertRaisesRegex(ValueError, "redirecciones"):
+            pdf_generator.fetch_pdf_resource("https://logo.acme.com/a.png", transport=transport)
+        self.assertEqual(len(calls), 4)
+
+    def test_credenciales_en_la_url_se_rechazan(self):
+        dns = self._patch_dns(_resolves_to("93.184.216.34"))
+        with self.assertRaises(ValueError):
+            pdf_generator.fetch_pdf_resource("https://user:pw@logo.acme.com/a.png")
+        dns.assert_not_called()
+
+
+class _FakeUrlFetcherResponse:
+    def __init__(self, url, body=None, headers=None, status=200, **kwargs):
+        self.url = url
+        self.body = body
+        self.headers = headers
+        self.status = status
+
+
+def _fake_weasyprint_modules(html_cls=None):
+    package = types.ModuleType("weasyprint")
+    package.HTML = html_cls or mock.Mock()
+    urls = types.ModuleType("weasyprint.urls")
+    urls.URLFetcherResponse = _FakeUrlFetcherResponse
+    package.urls = urls
+    return {"weasyprint": package, "weasyprint.urls": urls}
+
+
+class TestWeasyPrintIntegration(unittest.TestCase):
+    def test_export_usa_el_fetcher_seguro(self):
+        html_cls = mock.Mock()
+        with mock.patch.dict(sys.modules, _fake_weasyprint_modules(html_cls)):
+            pdf_generator._export_pdf("<html></html>", Path("salida.pdf"))
+        kwargs = html_cls.call_args.kwargs
+        self.assertIs(kwargs["url_fetcher"], pdf_generator._safe_url_fetcher)
+        self.assertEqual(kwargs["string"], "<html></html>")
+        html_cls.return_value.write_pdf.assert_called_once_with(target="salida.pdf")
+
+    def test_fetcher_entrega_url_fetcher_response(self):
+        with mock.patch.dict(sys.modules, _fake_weasyprint_modules()):
+            response = pdf_generator._safe_url_fetcher(PNG_DATA_URI)
+        self.assertIsInstance(response, _FakeUrlFetcherResponse)
+        self.assertEqual(response.body, PNG_BYTES)
+        self.assertEqual(response.headers, {"Content-Type": "image/png"})
+
+    def test_fetcher_propaga_el_rechazo(self):
+        with mock.patch.dict(sys.modules, _fake_weasyprint_modules()):
+            with self.assertLogs("zonguarn.pdf", level="WARNING"):
+                with self.assertRaises(ValueError):
+                    pdf_generator._safe_url_fetcher("file:///etc/passwd")
 
 
 if __name__ == "__main__":

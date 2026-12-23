@@ -33,16 +33,31 @@ service cloud.firestore {
         && planRank(currentPlan()) >= planRank(required);
     }
 
+    // Campos de users/{uid} que solo escribe el backend (Admin SDK): facturación
+    // (webhook de Stripe), credenciales de API y marca blanca (endpoints del
+    // plan Agencia, que validan antes de guardar).
+    function serverManagedUserFields() {
+      return [
+        'paidAt', 'subscriptionStatus', 'stripeId', 'stripeCustomerId',
+        'stripeSubscriptionId', 'stripeEventCreated', 'lastCheckoutStatus',
+        'legacyPlan', 'migratedAt',
+        'apiKeyHash', 'apiKeyPrefix', 'apiKeyCreatedAt',
+        'brand_name', 'brand_logo_url', 'brandingUpdatedAt'
+      ];
+    }
+
     match /users/{uid} {
       allow read: if isOwner(uid);
 
       // Alta: el cliente solo puede crearse como free. El webhook de Stripe
       // (Admin SDK) es quien sube el plan a starter/business/agencia tras pagar.
       allow create: if isOwner(uid)
-        && request.resource.data.plan == 'free';
+        && request.resource.data.plan == 'free'
+        && !request.resource.data.keys().hasAny(serverManagedUserFields());
 
       allow update: if isOwner(uid)
-        && request.resource.data.plan == resource.data.plan;
+        && !request.resource.data.diff(resource.data).affectedKeys()
+              .hasAny(serverManagedUserFields().concat(['plan']));
 
       allow delete: if false;
 
@@ -60,6 +75,13 @@ service cloud.firestore {
           allow read: if isOwner(uid);
           allow write: if false;
         }
+      }
+
+      // Clientes finales del plan Agencia. Alta, edición y borrado pasan
+      // por /api/v1/clients (Admin SDK). El cliente solo lee.
+      match /clients/{clientId} {
+        allow read: if isOwner(uid);
+        allow write: if false;
       }
     }
 

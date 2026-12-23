@@ -43,7 +43,6 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
-import hashlib
 import ipaddress
 import json
 import logging

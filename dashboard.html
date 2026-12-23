@@ -37,12 +37,24 @@
   html { -webkit-text-size-adjust: 100%; }
   body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
   .nav-item[aria-current="page"] { background: #0f172a; color: #fff; }
-  .panel[hidden] { display: none !important; }
-  #domain[aria-invalid='true'] {
+  /* Las utilidades de Tailwind (.flex, .grid) pisan el display:none que el
+     navegador asocia a `hidden`; sin !important el elemento sigue visible. */
+  [hidden] { display: none !important; }
+  #domain[aria-invalid='true'],
+  #add-domain-input[aria-invalid='true'] {
     outline: 2px solid #dc2626;
     outline-offset: 0;
     background-color: #fff;
   }
+  .markdown-body h2 { margin: 1.25rem 0 0.5rem; font-size: 1.05rem; font-weight: 700; letter-spacing: -0.03em; }
+  .markdown-body h3 { margin: 1rem 0 0.4rem; font-size: 0.95rem; font-weight: 700; letter-spacing: -0.02em; }
+  .markdown-body h4 { margin: 0.85rem 0 0.3rem; font-size: 0.9rem; font-weight: 600; }
+  .markdown-body p { margin: 0.55rem 0; }
+  .markdown-body ul { margin: 0.4rem 0 0.4rem 1.1rem; list-style: disc; }
+  .markdown-body li { margin: 0.2rem 0; }
+  .markdown-body code { font-family: "Geist Mono", ui-monospace, SFMono-Regular, monospace; font-size: 12px; background: #f4f4f5; padding: 0.1rem 0.3rem; border-radius: 0.3rem; }
+  .markdown-body pre { margin: 0.75rem 0; overflow-x: auto; border-radius: 0.75rem; background: #f4f4f5; padding: 0.85rem 1rem; }
+  .markdown-body pre code { background: transparent; padding: 0; }
 </style>
 </head>
 
@@ -185,6 +197,24 @@
               <tbody id="findings-body"></tbody>
             </table>
           </div>
+
+          <div id="remediation-panel" hidden class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+            <div class="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <p class="font-mono text-[10px] uppercase tracking-[0.14em] text-slate-400">Gemini</p>
+                <h3 class="mt-1 text-[16px] font-bold tracking-[-0.03em] text-slate-900">Plan de acción ejecutivo</h3>
+                <p class="mt-1 max-w-lg text-[13px] leading-relaxed text-slate-500">
+                  Traduce los hallazgos críticos y altos ya confirmados por el motor. No diagnostica nada nuevo.
+                </p>
+              </div>
+              <button type="button" id="remediation-generate-btn"
+                class="rounded-xl bg-slate-900 px-4 py-2.5 text-[13px] font-semibold text-white outline-none transition-all duration-200 hover:bg-slate-800 active:scale-95 disabled:cursor-wait disabled:opacity-60">
+                Generar Plan de Acción Ejecutivo (IA)
+              </button>
+            </div>
+            <p id="remediation-status" role="status" class="mt-3 text-[12px] text-slate-500"></p>
+            <div id="remediation-body" hidden class="markdown-body mt-4 border-t border-slate-100 pt-4 text-[14px] leading-relaxed text-slate-800"></div>
+          </div>
         </div>
       </section>
 
@@ -207,7 +237,7 @@
           <p class="text-[13px] text-amber-900">
             <span id="domains-quota-text">Has alcanzado el límite de dominios de tu plan.</span>
           </p>
-          <a id="domains-upgrade-link" href="paquetes.html"
+          <a href="paquetes.html"
             class="rounded-xl bg-slate-900 px-4 py-2 text-[13px] font-semibold text-white outline-none transition-all duration-200 hover:bg-slate-800 active:scale-95">
             Ampliar plan
           </a>
@@ -245,13 +275,114 @@
           </div>
           <article class="rounded-xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
             <p class="font-mono text-[10px] uppercase tracking-[0.16em] text-slate-400">Endpoint</p>
-            <p class="mt-3 break-all font-mono text-[13px] text-slate-900">https://zonguarn.onrender.com/api/v1/scan</p>
+            <p id="api-endpoint" class="mt-3 break-all font-mono text-[13px] text-slate-900">https://zonguarn.onrender.com/api/v1/scan</p>
+          </article>
+
+          <article class="rounded-xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
+            <div class="flex flex-wrap items-start justify-between gap-4">
+              <div>
+                <p class="font-mono text-[10px] uppercase tracking-[0.16em] text-slate-400">API key</p>
+                <p id="api-key-current" class="mt-3 font-mono text-[13px] text-slate-500">Sin API key activa.</p>
+              </div>
+              <div class="flex items-center gap-2">
+                <button type="button" id="api-key-revoke" hidden
+                  class="rounded-xl border border-slate-200 px-4 py-2.5 text-[13px] font-semibold text-slate-600 outline-none transition-all duration-200 hover:border-red-600 hover:text-red-600 active:scale-95 disabled:opacity-50">
+                  Revocar
+                </button>
+                <button type="button" id="api-key-generate"
+                  class="rounded-xl bg-slate-900 px-4 py-2.5 text-[13px] font-semibold text-white outline-none transition-all duration-200 hover:bg-slate-800 active:scale-95 disabled:opacity-50">
+                  Generar / Rotar API Key
+                </button>
+              </div>
+            </div>
+
+            <div id="api-key-reveal" hidden class="mt-6 space-y-4">
+              <p class="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-[13px] text-amber-900">
+                Copie la clave ahora: no se volverá a mostrar. Zonguarn solo conserva su huella.
+              </p>
+              <div class="flex items-center gap-2">
+                <code id="api-key-value" class="min-w-0 flex-1 break-all rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 font-mono text-[12px] text-slate-900"></code>
+                <button type="button" id="api-key-copy"
+                  class="shrink-0 rounded-xl border border-slate-200 px-3 py-2.5 text-[12px] font-semibold text-slate-700 outline-none transition-all duration-200 hover:border-slate-900 active:scale-95">
+                  Copiar
+                </button>
+              </div>
+              <div>
+                <p class="font-mono text-[10px] uppercase tracking-[0.16em] text-slate-400">Ejemplo</p>
+                <pre id="api-key-curl" class="mt-2 overflow-x-auto rounded-xl bg-slate-900 px-4 py-3 font-mono text-[12px] leading-relaxed text-slate-100"></pre>
+              </div>
+            </div>
+            <p id="api-key-status" role="status" class="mt-3 text-[12px] text-slate-500"></p>
+          </article>
+
+          <article class="rounded-xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
+            <p class="font-mono text-[10px] uppercase tracking-[0.16em] text-slate-400">Marca blanca</p>
+            <p class="mt-2 max-w-lg text-[14px] leading-relaxed text-slate-500">
+              Sustituye la identidad de Zonguarn en los reportes PDF. Déjelo vacío para usar la marca por defecto.
+            </p>
+            <form id="branding-form" novalidate class="mt-6 grid max-w-xl gap-4">
+              <label class="grid gap-1.5">
+                <span class="text-[13px] font-medium text-slate-700">Nombre comercial</span>
+                <input id="brand-name" name="brand_name" type="text" maxlength="80" autocomplete="organization"
+                  placeholder="Acme Seguridad MSP"
+                  class="h-11 rounded-xl border border-slate-200 bg-white px-4 text-[14px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900">
+              </label>
+              <label class="grid gap-1.5">
+                <span class="text-[13px] font-medium text-slate-700">URL del logo</span>
+                <input id="brand-logo-url" name="brand_logo_url" type="url" inputmode="url" spellcheck="false"
+                  placeholder="https://cdn.suagencia.com/logo.png"
+                  class="h-11 rounded-xl border border-slate-200 bg-white px-4 font-mono text-[13px] text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900">
+                <span class="text-[12px] text-slate-400">HTTPS público o data:image/ (PNG, JPEG, GIF o WebP).</span>
+              </label>
+              <div class="flex items-center gap-3">
+                <button type="submit" id="branding-save"
+                  class="rounded-xl bg-slate-900 px-4 py-2.5 text-[13px] font-semibold text-white outline-none transition-all duration-200 hover:bg-slate-800 active:scale-95 disabled:opacity-50">
+                  Guardar marca
+                </button>
+                <p id="branding-status" role="status" class="text-[12px] text-slate-500"></p>
+              </div>
+            </form>
           </article>
         </div>
       </section>
 
     </div>
   </main>
+</div>
+
+<div id="add-domain-modal" hidden class="fixed inset-0 z-50 flex items-center justify-center p-4">
+  <div class="absolute inset-0 bg-slate-900/40" data-close-add-domain></div>
+  <div role="dialog" aria-modal="true" aria-labelledby="add-domain-title"
+    class="relative w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
+    <h2 id="add-domain-title" class="text-[18px] font-bold tracking-[-0.03em] text-slate-900">Nuevo dominio</h2>
+    <p class="mt-1 text-[13px] text-slate-500">Se registrará en el cupo de tu plan. El primer escaneo se lanza desde el panel.</p>
+    <form id="add-domain-form" class="mt-5 space-y-4" novalidate>
+      <label class="grid gap-1.5">
+        <span class="text-[13px] font-medium text-slate-700">Dominio</span>
+        <input id="add-domain-input" name="domain" type="text" inputmode="url" autocomplete="url"
+          spellcheck="false" placeholder="cliente.com"
+          class="h-11 rounded-xl border border-slate-200 bg-white px-4 text-[14px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900">
+      </label>
+      <label id="add-domain-client-wrap" hidden class="grid gap-1.5">
+        <span class="text-[13px] font-medium text-slate-700">Cliente (opcional)</span>
+        <select id="add-domain-client"
+          class="h-11 rounded-xl border border-slate-200 bg-white px-3 text-[14px] text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900">
+          <option value="">Sin asociar</option>
+        </select>
+      </label>
+      <p id="add-domain-error" role="alert" class="hidden font-mono text-[12px] text-red-600"></p>
+      <div class="flex items-center justify-end gap-3 pt-1">
+        <button type="button" id="add-domain-cancel"
+          class="rounded-xl px-4 py-2.5 text-[13px] font-medium text-slate-500 outline-none transition-all duration-200 hover:text-slate-900 active:scale-95">
+          Cancelar
+        </button>
+        <button type="submit" id="add-domain-save"
+          class="rounded-xl bg-slate-900 px-4 py-2.5 text-[13px] font-semibold text-white outline-none transition-all duration-200 hover:bg-slate-800 active:scale-95 disabled:opacity-50">
+          Guardar
+        </button>
+      </div>
+    </form>
+  </div>
 </div>
 
 <script type="module">
@@ -265,12 +396,16 @@
     query,
   } from 'https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js';
   import { getDb, getFirebaseAuth, signOutCurrentUser } from './auth-client.js';
-  import { applyPlanGates, canRescan as planCanRescan, domainLimitFor, initPlanAccess } from './permissions.js';
+  import { applyPlanGates, canRescan as planCanRescan, domainLimitFor, initPlanAccess, meetsRequiredPlan } from './permissions.js';
 
   const SCAN_ENDPOINT = '/api/v1/scan';
   const DOMAINS_ENDPOINT = '/api/v1/domains';
+  const CLIENTS_ENDPOINT = '/api/v1/clients';
   const BILLING_PORTAL_ENDPOINT = '/api/v1/billing/portal';
+  const API_KEYS_ENDPOINT = '/api/v1/api-keys';
+  const BRANDING_ENDPOINT = '/api/v1/users/me/branding';
   const adoptScanUrl = (domain) => `${DOMAINS_ENDPOINT}/${encodeURIComponent(domain)}/adopt-scan`;
+  const remediationUrl = (scanId) => `/api/v1/scans/${encodeURIComponent(scanId)}/remediation`;
   const SCAN_COLLECTION = 'escaneos';
   // Escaneo hecho en la landing antes de registrarse/pagar. index.html lo deja
   // en sessionStorage al pulsar "Desbloquear"; aquí se consume una sola vez.
@@ -325,7 +460,6 @@
   const domainsQuota = document.getElementById('domains-quota');
   const domainsQuotaNote = document.getElementById('domains-quota-note');
   const domainsQuotaText = document.getElementById('domains-quota-text');
-  const domainsUpgradeLink = document.getElementById('domains-upgrade-link');
   const domainList = document.getElementById('domain-list');
   const form = document.getElementById('scan-form');
   const input = document.getElementById('domain');
@@ -485,10 +619,13 @@
     }
   }
 
-  async function registerDomain(domain) {
+  async function registerDomain(domain, extras = {}) {
     const user = getFirebaseAuth().currentUser;
     if (!user) throw new Error('Sesión no disponible. Vuelva a iniciar sesión.');
     const idToken = await user.getIdToken();
+    const body = { domain };
+    const clientId = String(extras.client_id || '').trim();
+    if (clientId) body.client_id = clientId;
     const response = await fetch(DOMAINS_ENDPOINT, {
       method: 'POST',
       headers: {
@@ -496,7 +633,7 @@
         Accept: 'application/json',
         Authorization: `Bearer ${idToken}`,
       },
-      body: JSON.stringify({ domain }),
+      body: JSON.stringify(body),
     });
     const payload = await response.json().catch(() => null);
     if (!response.ok) {
@@ -596,7 +733,8 @@
     );
     if (snap.empty) return null;
     const data = snap.docs[0].data();
-    return storedReportLooksValid(data) ? data : null;
+    if (!storedReportLooksValid(data)) return null;
+    return { ...data, scan_id: data.scan_id || snap.docs[0].id };
   }
 
   async function fetchLatestScan(uid, userData) {
@@ -620,6 +758,108 @@
     if (domain) input.value = domain;
     renderResults(report, domain, { persist: false });
   }
+
+  function scanIdOf(report) {
+    if (!report || typeof report !== 'object') return '';
+    const history = report.history && typeof report.history === 'object' ? report.history : {};
+    const domain = String(report.domain || lastDomain || '').trim();
+    const tracked = domain ? domainCache.find((item) => item.id === domain) : null;
+    const candidates = [
+      report.scan_id,
+      report.scanId,
+      history.scan_id,
+      report.lastScanId,
+      tracked && tracked.lastScanId,
+    ];
+    for (const value of candidates) {
+      const id = String(value || '').trim();
+      if (id) return id;
+    }
+    return '';
+  }
+
+  function escapeHtml(text) {
+    return String(text)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function renderMarkdown(source) {
+    const escaped = escapeHtml(source || '').replace(/\r\n/g, '\n');
+    const html = escaped
+      .replace(/```([\s\S]*?)```/g, (_match, code) => `<pre><code>${code.trim()}</code></pre>`)
+      .replace(/^#### (.+)$/gm, '<h4>$1</h4>')
+      .replace(/^### (.+)$/gm, '<h3>$1</h3>')
+      .replace(/^## (.+)$/gm, '<h2>$1</h2>')
+      .replace(/^# (.+)$/gm, '<h2>$1</h2>')
+      .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+      .replace(/`([^`]+)`/g, '<code>$1</code>')
+      .replace(/^(?:- |\* )(.+)$/gm, '<li>$1</li>')
+      .replace(/(<li>[\s\S]*?<\/li>)(?:\n(?=<li>)|(?!<li>))/g, '<ul>$1</ul>')
+      .replace(/\n{2,}/g, '</p><p>')
+      .replace(/\n/g, '<br>');
+    return `<p>${html}</p>`;
+  }
+
+  function remediationMarkdownOf(report) {
+    const value = report && report.ai_remediation_md;
+    return typeof value === 'string' && value.trim() ? value : '';
+  }
+
+  function syncRemediationPanel(report) {
+    const panel = document.getElementById('remediation-panel');
+    const button = document.getElementById('remediation-generate-btn');
+    const status = document.getElementById('remediation-status');
+    const body = document.getElementById('remediation-body');
+    const markdown = remediationMarkdownOf(report);
+    const scanId = scanIdOf(report);
+    const paid = userPlan && userPlan !== DEFAULT_PLAN;
+    if (!scanId && !markdown) {
+      panel.hidden = true;
+      return;
+    }
+    panel.hidden = false;
+    status.textContent = '';
+    if (markdown) {
+      button.hidden = true;
+      body.hidden = false;
+      body.innerHTML = renderMarkdown(markdown);
+      return;
+    }
+    body.hidden = true;
+    body.replaceChildren();
+    button.hidden = !paid || !scanId;
+    button.disabled = false;
+  }
+
+  const remediationGenerateBtn = document.getElementById('remediation-generate-btn');
+  remediationGenerateBtn.addEventListener('click', async () => {
+    const scanId = scanIdOf(lastReport);
+    if (!scanId) {
+      document.getElementById('remediation-status').textContent = 'Guarde el escaneo antes de generar el plan.';
+      return;
+    }
+    const status = document.getElementById('remediation-status');
+    const body = document.getElementById('remediation-body');
+    remediationGenerateBtn.disabled = true;
+    status.textContent = 'Generando plan de acción…';
+    try {
+      const payload = await callAccountApi('POST', remediationUrl(scanId));
+      const markdown = payload.ai_remediation_md || '';
+      if (!markdown.trim()) throw new Error('La respuesta no incluyó el plan.');
+      if (lastReport && typeof lastReport === 'object') lastReport.ai_remediation_md = markdown;
+      status.textContent = payload.cached ? 'Plan ya generado.' : 'Plan generado.';
+      body.hidden = false;
+      body.innerHTML = renderMarkdown(markdown);
+      remediationGenerateBtn.hidden = true;
+    } catch (error) {
+      console.error('No se pudo generar el plan de remediación:', error);
+      status.textContent = error.message || 'No se pudo generar el plan de remediación.';
+      remediationGenerateBtn.disabled = false;
+    }
+  });
 
   /* Lee y borra el escaneo que la landing dejó pendiente. Devuelve null si no
      hay nada, si está corrupto o si es demasiado viejo para seguir siendo
@@ -752,12 +992,11 @@
     addDomainBtn.setAttribute('aria-disabled', String(full));
     addDomainBtn.title = full ? quotaMessage() : '';
 
-    domainsQuotaNote.hidden = !full;
-    if (full) {
-      domainsQuotaText.textContent = quotaMessage();
-      // Agencia ya está en el tope del catálogo: no hay a qué ampliar.
-      domainsUpgradeLink.hidden = userPlan === 'agencia';
-    }
+    // Business y Agencia no ven upsell: al llegar al tope les basta el contador
+    // en ámbar y el motivo en el título del botón deshabilitado.
+    const showUpsell = full && !meetsRequiredPlan(userPlan, 'business');
+    domainsQuotaNote.hidden = !showUpsell;
+    if (showUpsell) domainsQuotaText.textContent = quotaMessage();
   }
 
   function renderDomains() {
@@ -891,6 +1130,7 @@
 
     renderDomains();
     showScanView('results');
+    syncRemediationPanel(report);
     if (persist) persistScan(currentUid, report, { history });
   }
 
@@ -1001,10 +1241,126 @@
       showDomainError(quotaMessage());
       return;
     }
-    showTab('resumen');
-    clearDomainError();
-    input.value = '';
-    input.focus();
+    openAddDomainModal();
+  });
+
+  const addDomainModal = document.getElementById('add-domain-modal');
+  const addDomainForm = document.getElementById('add-domain-form');
+  const addDomainInput = document.getElementById('add-domain-input');
+  const addDomainClientWrap = document.getElementById('add-domain-client-wrap');
+  const addDomainClient = document.getElementById('add-domain-client');
+  const addDomainError = document.getElementById('add-domain-error');
+  const addDomainSave = document.getElementById('add-domain-save');
+  const addDomainCancel = document.getElementById('add-domain-cancel');
+
+  function showAddDomainError(message) {
+    addDomainError.textContent = message || '';
+    addDomainError.classList.toggle('hidden', !message);
+    addDomainInput.setAttribute('aria-invalid', message ? 'true' : 'false');
+  }
+
+  function closeAddDomainModal() {
+    addDomainModal.hidden = true;
+    addDomainForm.reset();
+    showAddDomainError('');
+    addDomainClientWrap.hidden = true;
+    addDomainSave.disabled = false;
+  }
+
+  function setClientSelect(options, placeholder) {
+    addDomainClient.replaceChildren();
+    const empty = document.createElement('option');
+    empty.value = '';
+    empty.textContent = placeholder;
+    addDomainClient.appendChild(empty);
+    options.forEach((client) => {
+      const option = document.createElement('option');
+      option.value = client.id;
+      option.textContent = [client.company, client.name].filter(Boolean).join(' · ') || client.id;
+      addDomainClient.appendChild(option);
+    });
+  }
+
+  async function loadAgencyClients() {
+    if (userPlan !== 'agencia') {
+      addDomainClientWrap.hidden = true;
+      setClientSelect([], 'Sin asociar');
+      return;
+    }
+    addDomainClientWrap.hidden = false;
+    addDomainClient.disabled = true;
+    setClientSelect([], 'Cargando clientes…');
+    try {
+      const payload = await callAccountApi('GET', CLIENTS_ENDPOINT);
+      const clients = Array.isArray(payload.clients) ? payload.clients : [];
+      setClientSelect(clients, 'Sin asociar (opcional)');
+    } catch (error) {
+      console.error('No se pudieron cargar los clientes del CRM:', error);
+      setClientSelect([], 'Sin asociar (opcional)');
+    } finally {
+      addDomainClient.disabled = false;
+    }
+  }
+
+  async function openAddDomainModal() {
+    showAddDomainError('');
+    addDomainInput.value = '';
+    addDomainModal.hidden = false;
+    await loadAgencyClients();
+    addDomainInput.focus();
+  }
+
+  addDomainCancel.addEventListener('click', closeAddDomainModal);
+  addDomainModal.addEventListener('click', (event) => {
+    if (event.target && event.target.hasAttribute('data-close-add-domain')) closeAddDomainModal();
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && !addDomainModal.hidden) closeAddDomainModal();
+  });
+
+  addDomainForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const domain = normalizeDomain(addDomainInput.value);
+    if (!domain) {
+      showAddDomainError('Indique un dominio válido, por ejemplo empresa.com');
+      return;
+    }
+    if (!canTrack(domain)) {
+      showAddDomainError(quotaMessage());
+      return;
+    }
+    addDomainSave.disabled = true;
+    showAddDomainError('');
+    try {
+      const extras = {};
+      const clientId = addDomainClient.value.trim();
+      if (userPlan === 'agencia' && clientId) extras.client_id = clientId;
+      await registerDomain(domain, extras);
+      if (!isTracked(domain)) {
+        upsertDomainCache({
+          id: domain,
+          domain,
+          scanCount: 0,
+          lastScore: null,
+          lastScoreAvailable: null,
+          lastFindingsSummary: {},
+          lastScanAt: new Date(),
+          createdAt: new Date(),
+          clientId: extras.client_id || null,
+        });
+      }
+      renderDomains();
+      input.value = domain;
+      closeAddDomainModal();
+    } catch (error) {
+      console.error('No se pudo registrar el dominio:', error);
+      showAddDomainError(error.message || 'No se pudo registrar el dominio.');
+      if (error instanceof DomainQuotaError) {
+        loadDomains(currentUid).then(renderDomains).catch(() => {});
+      }
+    } finally {
+      addDomainSave.disabled = false;
+    }
   });
 
   rescanBtn.addEventListener('click', () => {
@@ -1104,6 +1460,158 @@
     } finally {
       button.disabled = false;
       button.textContent = 'Descargar PDF';
+    }
+  });
+
+  /* ─── API / Integraciones (plan Agencia) ────────────────────────────────
+     La key en claro solo existe en la respuesta del POST y en este DOM hasta
+     recargar la página. Firestore guarda su hash; aquí solo se lee el prefijo. */
+
+  const apiEndpointNode = document.getElementById('api-endpoint');
+  const apiKeyCurrent = document.getElementById('api-key-current');
+  const apiKeyGenerateBtn = document.getElementById('api-key-generate');
+  const apiKeyRevokeBtn = document.getElementById('api-key-revoke');
+  const apiKeyReveal = document.getElementById('api-key-reveal');
+  const apiKeyValue = document.getElementById('api-key-value');
+  const apiKeyCopyBtn = document.getElementById('api-key-copy');
+  const apiKeyCurl = document.getElementById('api-key-curl');
+  const apiKeyStatus = document.getElementById('api-key-status');
+  const brandingForm = document.getElementById('branding-form');
+  const brandNameInput = document.getElementById('brand-name');
+  const brandLogoInput = document.getElementById('brand-logo-url');
+  const brandingSaveBtn = document.getElementById('branding-save');
+  const brandingStatus = document.getElementById('branding-status');
+  let apiKeyPrefix = '';
+
+  function scanEndpointUrl() {
+    return new URL(SCAN_ENDPOINT, window.location.origin).href;
+  }
+
+  function curlExample(apiKey) {
+    return [
+      `curl -X POST "${scanEndpointUrl()}" \\`,
+      '  -H "Content-Type: application/json" \\',
+      `  -H "X-API-Key: ${apiKey}" \\`,
+      `  -d '{"domain":"cliente.com"}'`,
+    ].join('\n');
+  }
+
+  async function callAccountApi(method, url, body) {
+    const user = getFirebaseAuth().currentUser;
+    if (!user) throw new Error('Sesión no disponible. Vuelva a iniciar sesión.');
+    const idToken = await user.getIdToken();
+    const init = {
+      method,
+      headers: { Accept: 'application/json', Authorization: `Bearer ${idToken}` },
+    };
+    if (body !== undefined) {
+      init.headers['Content-Type'] = 'application/json';
+      init.body = JSON.stringify(body);
+    }
+    const response = await fetch(url, init);
+    const payload = await response.json().catch(() => null);
+    if (!response.ok) {
+      throw new Error((payload && payload.detail) || `La operación falló (${response.status}).`);
+    }
+    return payload || {};
+  }
+
+  function renderApiKeyState() {
+    apiKeyCurrent.textContent = apiKeyPrefix
+      ? `Activa: ${apiKeyPrefix}…`
+      : 'Sin API key activa.';
+    apiKeyRevokeBtn.hidden = !apiKeyPrefix;
+  }
+
+  function applyAccountSettings(data) {
+    apiEndpointNode.textContent = scanEndpointUrl();
+    apiKeyPrefix = String((data && data.apiKeyPrefix) || '');
+    renderApiKeyState();
+    brandNameInput.value = String((data && data.brand_name) || '');
+    brandLogoInput.value = String((data && data.brand_logo_url) || '');
+  }
+
+  apiKeyGenerateBtn.addEventListener('click', async () => {
+    if (apiKeyPrefix && !window.confirm('Rotar la clave invalida la actual de inmediato. ¿Continuar?')) {
+      return;
+    }
+    apiKeyGenerateBtn.disabled = true;
+    apiKeyStatus.textContent = '';
+    try {
+      const payload = await callAccountApi('POST', API_KEYS_ENDPOINT);
+      if (!payload.api_key) throw new Error('La respuesta no incluyó la clave.');
+      apiKeyPrefix = payload.prefix || payload.api_key.slice(0, 12);
+      renderApiKeyState();
+      apiKeyValue.textContent = payload.api_key;
+      apiKeyCurl.textContent = curlExample(payload.api_key);
+      apiKeyReveal.hidden = false;
+      apiKeyStatus.textContent = 'Clave generada. Las anteriores ya no son válidas.';
+    } catch (error) {
+      console.error('No se pudo generar la API key:', error);
+      apiKeyStatus.textContent = error.message || 'No se pudo generar la API key.';
+    } finally {
+      apiKeyGenerateBtn.disabled = false;
+    }
+  });
+
+  apiKeyRevokeBtn.addEventListener('click', async () => {
+    if (!window.confirm('Las integraciones que usen esta clave dejarán de funcionar. ¿Revocar?')) {
+      return;
+    }
+    apiKeyRevokeBtn.disabled = true;
+    apiKeyStatus.textContent = '';
+    try {
+      await callAccountApi('DELETE', API_KEYS_ENDPOINT);
+      apiKeyPrefix = '';
+      renderApiKeyState();
+      apiKeyValue.textContent = '';
+      apiKeyCurl.textContent = '';
+      apiKeyReveal.hidden = true;
+      apiKeyStatus.textContent = 'API key revocada.';
+    } catch (error) {
+      console.error('No se pudo revocar la API key:', error);
+      apiKeyStatus.textContent = error.message || 'No se pudo revocar la API key.';
+    } finally {
+      apiKeyRevokeBtn.disabled = false;
+    }
+  });
+
+  apiKeyCopyBtn.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(apiKeyValue.textContent || '');
+      apiKeyStatus.textContent = 'Clave copiada al portapapeles.';
+    } catch {
+      apiKeyStatus.textContent = 'No se pudo copiar. Selecciónela manualmente.';
+    }
+  });
+
+  brandingForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const brandName = brandNameInput.value.trim();
+    const brandLogoUrl = brandLogoInput.value.trim();
+    if (brandName.length > 80) {
+      brandingStatus.textContent = 'El nombre comercial admite como máximo 80 caracteres.';
+      return;
+    }
+    if (brandLogoUrl && !/^(https:\/\/|data:image\/)/i.test(brandLogoUrl)) {
+      brandingStatus.textContent = 'El logo debe ser una URL HTTPS o data:image/.';
+      return;
+    }
+    brandingSaveBtn.disabled = true;
+    brandingStatus.textContent = 'Guardando…';
+    try {
+      const saved = await callAccountApi('PUT', BRANDING_ENDPOINT, {
+        brand_name: brandName,
+        brand_logo_url: brandLogoUrl,
+      });
+      brandNameInput.value = saved.brand_name || '';
+      brandLogoInput.value = saved.brand_logo_url || '';
+      brandingStatus.textContent = 'Marca guardada. Se aplicará en el próximo PDF.';
+    } catch (error) {
+      console.error('No se pudo guardar la marca blanca:', error);
+      brandingStatus.textContent = error.message || 'No se pudo guardar la marca.';
+    } finally {
+      brandingSaveBtn.disabled = false;
     }
   });
 
@@ -1212,6 +1720,7 @@
     const data = userSnap.exists() ? (userSnap.data() || {}) : {};
     emailNode.textContent = user.email || (data && data.email) || user.displayName || '';
     applyPlanCopy();
+    applyAccountSettings(data);
     showTab('resumen');
 
     // Los dominios se cargan antes que nada: la cuota y la lista dependen de

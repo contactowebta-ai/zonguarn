@@ -40,6 +40,10 @@ firebase-admin>=6.6,<8
 # un cliente doble. Solo se necesita para hablar con la API de verdad.
 openai>=1.40,<3
 
+# Plan de remediación (api/ai_remediation.py). Import diferido: las pruebas
+# inyectan un cliente doble y no requieren esta dependencia instalada.
+google-genai>=1.0,<2
+
 # --- Reportes ejecutivos PDF (pdf_generator.py, Fase 2) ---
 # Jinja2 renderiza la plantilla HTML y WeasyPrint aplica CSS de impresion y
 # genera el PDF. En pruebas se mockea la exportacion para mantener la suite

@@ -30,7 +30,6 @@ from ports_core import (
     PORT_CATALOG,
     FindingCode,
     PortCategory,
-    PortDefinition,
     PortObservation,
     PortsScanConfig,
     PortState,

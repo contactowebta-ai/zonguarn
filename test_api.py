@@ -41,7 +41,8 @@ from orchestrator import DomainScanReport, ModuleOutcome
 
 SCAN_URL = "/api/v1/scan"
 TRANSLATE_URL = "/api/v1/translate"
-STRIPE_WEBHOOK_URL = "/api/v1/webhook/stripe"
+STRIPE_WEBHOOK_URL = "/api/v1/webhooks/stripe"
+STRIPE_WEBHOOK_LEGACY_URL = "/api/v1/webhook/stripe"
 CHECKOUT_SESSION_URL = "/api/v1/checkout/session"
 USERS_ME_URL = "/api/v1/users/me"
 REPORT_PDF_URL = "/api/v1/report/pdf"
@@ -1399,6 +1400,67 @@ class TestCreateDomain(unittest.TestCase):
         self.assertEqual(respuesta.status_code, 503)
         self.assertEqual(respuesta.json()["error"], "service_unavailable")
 
+    def test_agencia_activa_asocia_client_id(self):
+        from domain_registry import DomainRegistration
+
+        register = mock.Mock(
+            return_value=DomainRegistration(
+                "empresa.com", True, 1, 25, "agencia", client_id="cli-1"
+            )
+        )
+        with mock.patch.object(
+            main, "verify_firebase_id_token", return_value={"uid": "uid-1"}
+        ), mock.patch.object(
+            main,
+            "get_user_profile",
+            return_value={"plan": "agencia", "subscriptionStatus": "active"},
+        ), mock.patch.object(main, "register_domain", register):
+            with TestClient(main.app) as client:
+                respuesta = client.post(
+                    DOMAINS_URL,
+                    json={"domain": "empresa.com", "clientId": "cli-1"},
+                    headers=self.HEADERS,
+                )
+        self.assertEqual(respuesta.status_code, 201)
+        self.assertEqual(respuesta.json()["client_id"], "cli-1")
+        register.assert_called_once_with(
+            "uid-1", "empresa.com", "agencia", client_id="cli-1"
+        )
+
+    def test_client_id_sin_agencia_es_403(self):
+        respuesta, register = self._post(
+            {"domain": "empresa.com", "client_id": "cli-1"}, plan="business"
+        )
+        self.assertEqual(respuesta.status_code, 403)
+        self.assertIn("Agencia", respuesta.json()["detail"])
+        register.assert_not_called()
+
+    def test_client_id_inexistente_es_404(self):
+        from domain_registry import ClientNotFound
+
+        with mock.patch.object(
+            main, "verify_firebase_id_token", return_value={"uid": "uid-1"}
+        ), mock.patch.object(
+            main,
+            "get_user_profile",
+            return_value={"plan": "agencia", "subscriptionStatus": "active"},
+        ), mock.patch.object(
+            main, "register_domain", side_effect=ClientNotFound("cli-404")
+        ):
+            with TestClient(main.app) as client:
+                respuesta = client.post(
+                    DOMAINS_URL,
+                    json={"domain": "empresa.com", "client_id": "cli-404"},
+                    headers=self.HEADERS,
+                )
+        self.assertEqual(respuesta.status_code, 404)
+        self.assertIn("cli-404", respuesta.json()["detail"])
+
+    def test_client_id_invalido_es_400(self):
+        respuesta, register = self._post({"domain": "empresa.com", "client_id": "../x"})
+        self.assertEqual(respuesta.status_code, 400)
+        register.assert_not_called()
+
 
 class TestAdoptScan(unittest.TestCase):
     """POST /api/v1/domains/{domain}/adopt-scan: solo si scanCount == 0."""
@@ -1751,7 +1813,9 @@ class TestStripeWebhook(unittest.TestCase):
             with mock.patch.object(
                 main.stripe.Webhook, "construct_event", return_value=evento
             ) as construct:
-                with mock.patch.object(main, "apply_stripe_event") as apply:
+                with mock.patch.object(
+                    main.stripe_webhooks, "dispatch_stripe_event", return_value="checkout"
+                ) as dispatch:
                     with TestClient(main.app) as client:
                         respuesta = client.post(
                             STRIPE_WEBHOOK_URL,
@@ -1759,9 +1823,13 @@ class TestStripeWebhook(unittest.TestCase):
                             headers={"stripe-signature": "t=1,v1=abc"},
                         )
         self.assertEqual(respuesta.status_code, 200)
-        self.assertEqual(respuesta.json(), {"received": True})
+        self.assertEqual(
+            respuesta.json(),
+            {"received": True, "handled": True, "result": "checkout"},
+        )
         construct.assert_called_once()
-        apply.assert_called_once_with(evento)
+        dispatch.assert_called_once()
+        self.assertEqual(dispatch.call_args.args[0]["type"], "checkout.session.completed")
 
     def test_otros_eventos_tambien_responden_200(self):
         evento = {"type": "ping", "data": {"object": {}}}
@@ -1769,7 +1837,9 @@ class TestStripeWebhook(unittest.TestCase):
             with mock.patch.object(
                 main.stripe.Webhook, "construct_event", return_value=evento
             ):
-                with mock.patch.object(main, "apply_stripe_event") as apply:
+                with mock.patch.object(
+                    main.stripe_webhooks, "dispatch_stripe_event"
+                ) as dispatch:
                     with TestClient(main.app) as client:
                         respuesta = client.post(
                             STRIPE_WEBHOOK_URL,
@@ -1777,7 +1847,17 @@ class TestStripeWebhook(unittest.TestCase):
                             headers={"stripe-signature": "t=1,v1=abc"},
                         )
         self.assertEqual(respuesta.status_code, 200)
-        apply.assert_called_once()
+        self.assertEqual(respuesta.json(), {"received": True, "handled": False})
+        dispatch.assert_not_called()
+
+    def test_ruta_legacy_ya_no_existe(self):
+        with TestClient(main.app) as client:
+            respuesta = client.post(
+                STRIPE_WEBHOOK_LEGACY_URL,
+                content=b"{}",
+                headers={"stripe-signature": "t=1,v1=abc"},
+            )
+        self.assertEqual(respuesta.status_code, 404)
 
 
 class TestUsersMe(unittest.TestCase):
@@ -1838,6 +1918,8 @@ class TestOpenApi(_ApiTestCase):
         self.assertEqual(esquema["info"]["title"], "Zonguarn API")
         self.assertIn(SCAN_URL, esquema["paths"])
         self.assertIn(TRANSLATE_URL, esquema["paths"])
+        self.assertIn(STRIPE_WEBHOOK_URL, esquema["paths"])
+        self.assertNotIn(STRIPE_WEBHOOK_LEGACY_URL, esquema["paths"])
 
     def test_documenta_los_codigos_de_error(self):
         respuestas = self.client.get("/openapi.json").json()["paths"][SCAN_URL]["post"][

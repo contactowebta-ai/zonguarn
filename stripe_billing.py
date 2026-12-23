@@ -42,6 +42,33 @@ ONE_TIME_PLAN = "starter"
 
 ACTIVE_SUBSCRIPTION_STATUSES = frozenset({"active", "trialing"})
 
+PAID_PLANS = frozenset({"starter", "business", "agencia"})
+"""Planes que desbloquean la traducción IA y el PDF. "free" queda fuera."""
+
+SUBSCRIPTION_PLANS = frozenset({"business", "agencia"})
+"""Planes recurrentes: exigen una suscripción vigente en Stripe."""
+
+
+def plan_grants_access(profile: dict[str, Any] | None) -> bool:
+    """Decide, solo con datos de Firestore, si el perfil tiene un plan de pago vigente.
+
+    Criterio único que comparten la API y el worker de monitoreo:
+
+    - business/agencia: la suscripción debe estar activa o en prueba.
+    - starter: pago único. Lo asigna exclusivamente el webhook tras el cobro,
+      así que basta con que el perfil conserve la evidencia de ese pago
+      (`paidAt` o un `subscriptionStatus` activo). Un perfil con plan starter
+      sin esa evidencia (p. ej. un alta antigua) no obtiene acceso.
+    """
+    data = profile or {}
+    plan = str(data.get("plan") or "").strip().lower()
+    subscription_status = str(data.get("subscriptionStatus") or "").strip().lower()
+    if plan not in PAID_PLANS:
+        return False
+    if plan in SUBSCRIPTION_PLANS:
+        return subscription_status in ACTIVE_SUBSCRIPTION_STATUSES
+    return bool(data.get("paidAt")) or subscription_status in ACTIVE_SUBSCRIPTION_STATUSES
+
 
 def configure_stripe() -> str:
     secret = os.getenv("STRIPE_SECRET_KEY", "").strip()
@@ -250,6 +277,12 @@ def apply_checkout_session_completed(session: dict[str, Any]) -> None:
     }
     if email:
         user_update["email"] = email
+    if session.get("customer"):
+        # El webhook de ciclo de vida localiza al usuario por este campo,
+        # sin caer al mapeo histórico `customers/{uid}.stripeId`.
+        user_update["stripeCustomerId"] = str(session["customer"])
+    if session.get("mode") == "subscription" and session.get("subscription"):
+        user_update["stripeSubscriptionId"] = str(session["subscription"])
     next_plan = _higher_plan(current_plan, plan)
     if next_plan:
         user_update["plan"] = next_plan
@@ -298,8 +331,8 @@ def _plan_from_subscription(subscription: dict[str, Any]) -> str | None:
     return _plan_from_price_id(price_id) if price_id else None
 
 
-def _has_paid_one_time_plan(customer_ref: Any) -> bool:
-    """True si el cliente tiene registrado un pago único Starter confirmado."""
+def _starter_payment_snapshot(customer_ref: Any) -> dict[str, Any] | None:
+    """Pago único Starter cobrado, o None si no hay evidencia utilizable."""
     try:
         matches = (
             customer_ref.collection("payments")
@@ -315,8 +348,23 @@ def _has_paid_one_time_plan(customer_ref: Any) -> bool:
             getattr(customer_ref, "id", "?"),
             exc,
         )
-        return False
-    return bool(matches)
+        return None
+    if not matches:
+        return None
+    return matches[0].to_dict() or {}
+
+
+def _has_paid_one_time_plan(customer_ref: Any) -> bool:
+    """True si el cliente tiene registrado un pago único Starter confirmado."""
+    return _starter_payment_snapshot(customer_ref) is not None
+
+
+def starter_paid_at_from_payment(customer_ref: Any) -> Any | None:
+    """`createdAt` (o `paidAt`) del pago Starter, para restaurar `users.paidAt`."""
+    data = _starter_payment_snapshot(customer_ref)
+    if not data:
+        return None
+    return data.get("createdAt") or data.get("paidAt")
 
 
 def _fallback_plan_after_revocation(customer_ref: Any) -> str:
@@ -373,15 +421,30 @@ def apply_subscription_changed(
         merge=True,
     )
 
+    user_ref = db.collection("users").document(uid)
+    user_snap = user_ref.get()
+    current_user = (user_snap.to_dict() or {}) if user_snap.exists else {}
+
     user_update: dict[str, Any] = {
         "subscriptionStatus": stripe_status,
         "updatedAt": now,
     }
-    if grants_access and plan:
-        user_update["plan"] = plan
-    elif not grants_access:
-        user_update["plan"] = _fallback_plan_after_revocation(customer_ref)
-    db.collection("users").document(uid).set(user_update, merge=True)
+    if subscription.get("customer"):
+        user_update["stripeCustomerId"] = str(subscription["customer"])
+    if grants_access:
+        user_update["stripeSubscriptionId"] = subscription_id
+        if plan:
+            user_update["plan"] = plan
+    else:
+        fallback = _fallback_plan_after_revocation(customer_ref)
+        user_update["plan"] = fallback
+        if fallback == FREE_PLAN:
+            user_update["paidAt"] = firestore.DELETE_FIELD
+        elif fallback == ONE_TIME_PLAN and not (current_user or {}).get("paidAt"):
+            restored = starter_paid_at_from_payment(customer_ref)
+            if restored is not None:
+                user_update["paidAt"] = restored
+    user_ref.set(user_update, merge=True)
 
 
 def apply_stripe_event(event: dict[str, Any] | stripe.Event) -> None:

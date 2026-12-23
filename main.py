@@ -61,10 +61,23 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import AliasChoices, BaseModel, Field, field_validator
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from account_settings import (
+    BRAND_LOGO_MAX_LENGTH,
+    BRAND_NAME_MAX_LENGTH,
+    find_api_key_owner,
+    is_well_formed_api_key,
+    issue_api_key,
+    normalize_brand_name,
+    revoke_api_key,
+    save_branding,
+    validate_brand_logo_url,
+)
 from ai_translator import TranslationSource, translate_findings_to_business_async
+from api import ai_remediation, crm_clients, stripe_webhooks
 from core_types import Finding, Severity, normalize_domain
 from domain_registry import (
     RESCAN_PLANS,
+    ClientNotFound,
     DomainQuotaExceeded,
     DomainStatus,
     ScanAlreadyRecorded,
@@ -78,11 +91,11 @@ from domain_registry import (
 from orchestrator import DomainScanReport, scan_domain_async
 from pdf_generator import generate_executive_pdf
 from stripe_billing import (
-    apply_stripe_event,
     create_billing_portal_session,
     create_checkout_session,
     get_user_profile,
     init_firebase_admin,
+    plan_grants_access,
     public_user_payload,
     verify_firebase_id_token,
 )
@@ -275,6 +288,21 @@ class DomainCreateRequest(BaseModel):
         _reject_non_public_target(hostname)
         return hostname
 
+    client_id: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("client_id", "clientId"),
+        description="Cliente del CRM (solo plan Agencia) al que se asocia el dominio.",
+    )
+
+    @field_validator("client_id")
+    @classmethod
+    def _validar_client_id(cls, raw: str | None) -> str | None:
+        if raw is None:
+            return None
+        if not crm_clients.is_valid_client_id(raw):
+            raise ValueError("client_id inválido.")
+        return raw
+
 
 class DomainCreateResponse(BaseModel):
     """Estado de la cuota tras el alta, para que la UI no tenga que recontar."""
@@ -284,6 +312,9 @@ class DomainCreateResponse(BaseModel):
     count: int = Field(description="Dominios registrados tras la operacion.")
     limit: int = Field(description="Maximo que admite el plan del usuario.")
     plan: str
+    client_id: str | None = Field(
+        default=None, description="Cliente del CRM asociado; se omite si no hay."
+    )
 
 
 class FindingTranslationRequest(BaseModel):
@@ -417,6 +448,50 @@ class BillingPortalResponse(BaseModel):
     url: str = Field(description="URL de un solo uso del portal de Stripe.")
 
 
+class ApiKeyResponse(BaseModel):
+    api_key: str = Field(
+        description="Token completo. Se muestra una única vez; Zonguarn solo guarda su hash.",
+    )
+    prefix: str = Field(description="Primeros 12 caracteres, para identificarla en la UI.")
+    created_at: str
+
+
+class ApiKeyRevokeResponse(BaseModel):
+    revoked: bool = Field(description="False si la cuenta no tenía ninguna key activa.")
+
+
+class BrandingRequest(BaseModel):
+    """Marca blanca del plan Agencia. Cadenas vacías restauran la marca Zonguarn."""
+
+    brand_name: str = Field(
+        default="",
+        max_length=BRAND_NAME_MAX_LENGTH,
+        validation_alias=AliasChoices("brand_name", "brandName"),
+        examples=["Acme Seguridad MSP"],
+    )
+    brand_logo_url: str = Field(
+        default="",
+        max_length=BRAND_LOGO_MAX_LENGTH,
+        validation_alias=AliasChoices("brand_logo_url", "brandLogoUrl"),
+        examples=["https://cdn.acme-msp.com/logo.png"],
+    )
+
+    @field_validator("brand_name")
+    @classmethod
+    def _nombre(cls, raw: str) -> str:
+        return normalize_brand_name(raw)
+
+    @field_validator("brand_logo_url")
+    @classmethod
+    def _logo(cls, raw: str) -> str:
+        return validate_brand_logo_url(raw, resolve=False)
+
+
+class BrandingResponse(BaseModel):
+    brand_name: str
+    brand_logo_url: str
+
+
 # ---------------------------------------------------------------------------
 # Aplicacion
 # ---------------------------------------------------------------------------
@@ -489,10 +564,20 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS,
     allow_credentials=False,
-    allow_methods=["GET", "POST", "OPTIONS"],
-    allow_headers=["Content-Type", "Accept", "Authorization", "Stripe-Signature"],
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=[
+        "Content-Type",
+        "Accept",
+        "Authorization",
+        "Stripe-Signature",
+        "X-API-Key",
+    ],
     max_age=600,
 )
+
+app.include_router(ai_remediation.router)
+app.include_router(crm_clients.router)
+app.include_router(stripe_webhooks.router)
 
 USERS_ME_PATH = f"{API_PREFIX}/users/me"
 
@@ -992,9 +1077,14 @@ async def scan(request: Request, payload: ScanRequest) -> dict[str, Any]:
     await _enforce_scan_rate_limit(request)
 
     scan_owner: tuple[str, DomainStatus] | None = None
-    decoded = await _optional_firebase_user(request)
-    if decoded is not None:
-        scan_owner = await _authorize_user_scan(str(decoded["uid"]), payload.domain)
+    key_caller = await _api_key_caller(request)
+    if key_caller is not None:
+        key_uid, key_profile = key_caller
+        scan_owner = await _authorize_user_scan(key_uid, payload.domain, profile=key_profile)
+    else:
+        decoded = await _optional_firebase_user(request)
+        if decoded is not None:
+            scan_owner = await _authorize_user_scan(str(decoded["uid"]), payload.domain)
 
     semaphore: asyncio.Semaphore = request.app.state.scan_semaphore
 
@@ -1058,6 +1148,48 @@ async def _optional_firebase_user(request: Request) -> dict[str, Any] | None:
     if not header.strip():
         return None
     return await _authenticated_firebase_user(request, "Sesión inválida.")
+
+
+API_KEY_HEADER = "X-API-Key"
+
+
+def _agency_active(profile: dict[str, Any] | None) -> bool:
+    return _plan_of(profile) == "agencia" and _plan_grants_access(profile)
+
+
+async def _api_key_caller(request: Request) -> tuple[str, dict[str, Any]] | None:
+    """Titular de la cabecera `X-API-Key`, o None si la petición no la trae.
+
+    Una cabecera presente nunca degrada a anónimo: si es inválida la respuesta
+    es 401, y si el titular ya no tiene Agencia vigente, 403. La key en claro
+    jamás se registra; los logs solo llevan su prefijo público.
+    """
+    raw = request.headers.get(API_KEY_HEADER)
+    if raw is None:
+        return None
+    token = raw.strip()
+    if not is_well_formed_api_key(token):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="API key inválida.")
+    try:
+        owner = await asyncio.to_thread(find_api_key_owner, token)
+    except Exception as exc:
+        logger.error("No se pudo verificar una API key: %s", exc, exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="No se pudo verificar la API key.",
+        ) from exc
+    if owner is None:
+        logger.info("API key desconocida prefijo=%s", token[:12])
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="API key inválida.")
+
+    uid, profile = owner
+    if not _agency_active(profile):
+        logger.info("API key de uid=%s sin plan Agencia vigente", uid)
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="La API key requiere un plan Agencia activo.",
+        )
+    return uid, profile
 
 
 async def _profile_or_503(uid: str, *, context: str) -> dict[str, Any] | None:
@@ -1142,9 +1274,15 @@ async def _require_registered_domain(
     return domain_status
 
 
-async def _authorize_user_scan(uid: str, domain: str) -> tuple[str, DomainStatus]:
-    """Autoriza un escaneo del panel antes de gastar recursos del motor."""
-    profile = await _profile_or_503(uid, context="scan")
+async def _authorize_user_scan(
+    uid: str, domain: str, *, profile: dict[str, Any] | None = None
+) -> tuple[str, DomainStatus]:
+    """Autoriza un escaneo autenticado antes de gastar recursos del motor.
+
+    `profile` llega ya leído cuando el llamador se identificó con API key.
+    """
+    if profile is None:
+        profile = await _profile_or_503(uid, context="scan")
     domain_status = await _domain_status_or_503(uid, domain, _plan_of(profile), context="scan")
     _check_domain_belongs(domain_status, action="escanearlo")
 
@@ -1514,32 +1652,9 @@ async def _authenticated_firebase_user(
     return decoded
 
 
-PAID_PLANS = frozenset({"starter", "business", "agencia"})
-"""Planes que desbloquean la traducción IA y el PDF. "free" queda fuera."""
-
-SUBSCRIPTION_PLANS = frozenset({"business", "agencia"})
-"""Planes recurrentes: exigen una suscripción vigente en Stripe."""
-
-ACTIVE_SUBSCRIPTION_STATUSES = frozenset({"active", "trialing"})
-
-
-def _plan_grants_access(profile: dict[str, Any] | None) -> bool:
-    """Decide, solo con datos de Firestore, si el perfil tiene un plan de pago vigente.
-
-    - business/agencia: la suscripción debe estar activa o en prueba.
-    - starter: pago único. Lo asigna exclusivamente el webhook tras el cobro,
-      así que basta con que el perfil conserve la evidencia de ese pago
-      (`paidAt` o un `subscriptionStatus` activo). Un perfil con plan starter
-      sin esa evidencia (p. ej. un alta antigua) no obtiene acceso.
-    """
-    data = profile or {}
-    plan = str(data.get("plan") or "").strip().lower()
-    subscription_status = str(data.get("subscriptionStatus") or "").strip().lower()
-    if plan not in PAID_PLANS:
-        return False
-    if plan in SUBSCRIPTION_PLANS:
-        return subscription_status in ACTIVE_SUBSCRIPTION_STATUSES
-    return bool(data.get("paidAt")) or subscription_status in ACTIVE_SUBSCRIPTION_STATUSES
+_plan_grants_access = plan_grants_access
+"""Criterio central de acceso, definido en `stripe_billing` para que el worker
+de monitoreo lo comparta sin importar la app HTTP."""
 
 
 async def _require_active_plan(
@@ -1547,12 +1662,16 @@ async def _require_active_plan(
     *,
     action: str = "traducir hallazgos",
 ) -> tuple[str, dict[str, Any]]:
-    """Exige sesión de Firebase y un plan de pago vigente en Firestore.
+    """Exige sesión de Firebase (o API key de Agencia) y un plan vigente.
 
-    Misma barrera para /translate y /report/pdf: 401 sin token, 503 si no se
-    pudo leer el perfil y 403 cuando el plan no otorga acceso. Devuelve
+    Misma barrera para /translate y /report/pdf: 401 sin credencial, 503 si no
+    se pudo leer el perfil y 403 cuando el plan no otorga acceso. Devuelve
     `(uid, perfil)` para que el llamador siga comprobando el dominio.
     """
+    key_caller = await _api_key_caller(request)
+    if key_caller is not None:
+        return key_caller
+
     decoded = await _authenticated_firebase_user(
         request,
         f"Inicie sesión para {action}.",
@@ -1725,12 +1844,17 @@ async def users_me(request: Request) -> dict[str, Any]:
     f"{API_PREFIX}/domains",
     summary="Da de alta un dominio en monitoreo respetando la cuota del plan",
     response_model=DomainCreateResponse,
+    response_model_exclude_none=True,
     responses={
         200: {"description": "El dominio ya estaba registrado; no consume cuota."},
         201: {"description": "Dominio registrado."},
         400: {"model": ErrorResponse, "description": "Dominio inválido o no público."},
         401: {"model": ErrorResponse, "description": "Sin sesión de Firebase."},
-        403: {"model": ErrorResponse, "description": "Cuota de dominios del plan agotada."},
+        403: {
+            "model": ErrorResponse,
+            "description": "Cuota agotada, o `client_id` sin plan Agencia activo.",
+        },
+        404: {"model": ErrorResponse, "description": "El `client_id` no existe en el CRM."},
         503: {"model": ErrorResponse, "description": "Firestore no disponible."},
     },
 )
@@ -1760,9 +1884,22 @@ async def create_domain(
         ) from exc
 
     plan = str((profile or {}).get("plan") or "")
+    client_id = payload.client_id
+    if client_id is not None and not _agency_active(profile):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Asociar dominios a clientes requiere un plan Agencia activo.",
+        )
 
     try:
-        result = await asyncio.to_thread(register_domain, uid, payload.domain, plan)
+        if client_id is None:
+            result = await asyncio.to_thread(register_domain, uid, payload.domain, plan)
+        else:
+            result = await asyncio.to_thread(
+                register_domain, uid, payload.domain, plan, client_id=client_id
+            )
+    except ClientNotFound as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except DomainQuotaExceeded as exc:
         logger.info(
             "domains: cuota agotada uid=%s plan=%s (%d/%d) dominio=%s",
@@ -1971,55 +2108,115 @@ async def billing_portal(request: Request, payload: BillingPortalRequest) -> dic
         ) from exc
 
 
-@app.post(
-    f"{API_PREFIX}/webhook/stripe",
-    summary="Webhook de Stripe",
-    response_description="Confirmación de recepción para Stripe.",
-    responses={
-        200: {"description": "Evento aceptado."},
-        400: {"model": ErrorResponse, "description": "Firma o payload inválidos."},
-        503: {"model": ErrorResponse, "description": "Falta STRIPE_WEBHOOK_SECRET."},
-    },
-)
-async def stripe_webhook(request: Request) -> dict[str, bool]:
-    """Lee el cuerpo en crudo, valida la firma y actualiza Firestore.
+async def _require_agency_session(request: Request, *, action: str) -> str:
+    """Sesión de Firebase con plan Agencia vigente; devuelve el uid.
 
-    Stripe reintenta si no recibe 200. La escritura en Firestore es breve; se
-    responde en cuanto termina para no dejar el webhook colgado.
+    Solo acepta Bearer, nunca `X-API-Key`: una key filtrada no debe poder
+    rotarse a sí misma ni cambiar la marca con la que se firman los reportes.
     """
-    secret = os.getenv("STRIPE_WEBHOOK_SECRET", "").strip()
-    if not secret:
-        logger.error("STRIPE_WEBHOOK_SECRET no está configurada")
+    decoded = await _authenticated_firebase_user(request, f"Inicie sesión para {action}.")
+    uid = str(decoded["uid"])
+    profile = await _profile_or_503(uid, context=action)
+    if not _agency_active(profile):
+        logger.info(
+            "%s denegado uid=%s plan=%s subscriptionStatus=%s",
+            action,
+            uid,
+            (profile or {}).get("plan"),
+            (profile or {}).get("subscriptionStatus"),
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Se requiere un plan Agencia activo para {action}.",
+        )
+    return uid
+
+
+_AGENCY_RESPONSES: dict[int | str, dict[str, Any]] = {
+    401: {"model": ErrorResponse, "description": "Sin sesión de Firebase."},
+    403: {"model": ErrorResponse, "description": "Plan Agencia no activo."},
+    503: {"model": ErrorResponse, "description": "Firestore no disponible."},
+}
+
+
+@app.post(
+    f"{API_PREFIX}/api-keys",
+    summary="Genera o rota la API key de la cuenta (plan Agencia)",
+    status_code=status.HTTP_201_CREATED,
+    response_model=ApiKeyResponse,
+    responses=_AGENCY_RESPONSES,
+)
+async def create_api_key(request: Request, response: Response) -> dict[str, str]:
+    """Emite una key nueva e invalida la anterior en el mismo acto.
+
+    El token completo viaja solo en esta respuesta (`Cache-Control: no-store`);
+    Firestore guarda su SHA-256, el prefijo y la fecha.
+    """
+    uid = await _require_agency_session(request, action="gestionar API keys")
+    try:
+        issued = await asyncio.to_thread(issue_api_key, uid)
+    except Exception as exc:
+        logger.error("No se pudo emitir la API key de uid=%s: %s", uid, exc, exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Webhook de Stripe no configurado.",
-        )
+            detail="No se pudo generar la API key. Intente de nuevo.",
+        ) from exc
+    response.headers["Cache-Control"] = "no-store"
+    logger.info("API key emitida uid=%s prefijo=%s", uid, issued.prefix)
+    return issued.to_dict()
 
-    payload = await request.body()
-    signature = request.headers.get("stripe-signature") or request.headers.get(
-        "Stripe-Signature"
-    )
-    if not signature:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Falta stripe-signature.",
-        )
 
+@app.delete(
+    f"{API_PREFIX}/api-keys",
+    summary="Revoca la API key de la cuenta (plan Agencia)",
+    response_model=ApiKeyRevokeResponse,
+    responses=_AGENCY_RESPONSES,
+)
+async def delete_api_key(request: Request) -> dict[str, bool]:
+    uid = await _require_agency_session(request, action="gestionar API keys")
     try:
-        event = stripe.Webhook.construct_event(payload, signature, secret)
-    except ValueError as exc:
+        revoked = await asyncio.to_thread(revoke_api_key, uid)
+    except Exception as exc:
+        logger.error("No se pudo revocar la API key de uid=%s: %s", uid, exc, exc_info=True)
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Payload de Stripe inválido.",
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="No se pudo revocar la API key. Intente de nuevo.",
         ) from exc
-    except stripe.SignatureVerificationError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Firma de Stripe inválida.",
-        ) from exc
+    logger.info("API key revocada uid=%s existia=%s", uid, revoked)
+    return {"revoked": revoked}
 
-    await asyncio.to_thread(apply_stripe_event, event)
-    return {"received": True}
+
+@app.put(
+    f"{API_PREFIX}/users/me/branding",
+    summary="Configura la marca blanca de los reportes (plan Agencia)",
+    response_model=BrandingResponse,
+    responses={
+        400: {"model": ErrorResponse, "description": "Nombre o logo inválidos."},
+        **_AGENCY_RESPONSES,
+    },
+)
+async def update_branding(request: Request, payload: BrandingRequest) -> dict[str, str]:
+    """Guarda nombre comercial y logo tras validarlos en el servidor.
+
+    El modelo ya validó la sintaxis; aquí se exige además que un logo HTTPS
+    resuelva solo a IPs públicas, para no persistir un destino que el render
+    PDF rechazaría de todos modos.
+    """
+    uid = await _require_agency_session(request, action="configurar la marca blanca")
+    try:
+        logo = await asyncio.to_thread(
+            validate_brand_logo_url, payload.brand_logo_url, resolve=True
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    try:
+        return await asyncio.to_thread(save_branding, uid, payload.brand_name, logo)
+    except Exception as exc:
+        logger.error("No se pudo guardar la marca de uid=%s: %s", uid, exc, exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="No se pudo guardar la marca blanca. Intente de nuevo.",
+        ) from exc
 
 
 @app.get(

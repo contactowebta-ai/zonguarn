@@ -35,7 +35,9 @@ logger = logging.getLogger("zonguarn.domains")
 __all__ = [
     "PLAN_DOMAIN_LIMIT",
     "DEFAULT_PLAN",
+    "RECORDED_BY_VALUES",
     "RESCAN_PLANS",
+    "ClientNotFound",
     "DomainQuotaExceeded",
     "DomainRegistration",
     "DomainStatus",
@@ -99,6 +101,7 @@ class DomainRegistration:
     count: int
     limit: int
     plan: str
+    client_id: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -147,6 +150,14 @@ class DomainQuotaExceeded(Exception):
         self.count = count
         self.limit = limit
         super().__init__(quota_message(plan, limit))
+
+
+class ClientNotFound(LookupError):
+    """El `client_id` no existe en el CRM (`users/{uid}/clients`) del usuario."""
+
+    def __init__(self, client_id: str) -> None:
+        self.client_id = client_id
+        super().__init__(f"El cliente {client_id} no existe en tu CRM.")
 
 
 class ScanAlreadyRecorded(Exception):
@@ -244,10 +255,39 @@ _SCAN_FIELDS = (
 )
 """Proyeccion del reporte que se guarda en el historial. Misma forma que la
 que escribia el cliente, para que el dashboard la lea sin distinguir origen.
-Se omiten `modules` y los detalles crudos: pesan y el panel no los usa."""
+Los detalles crudos de cada modulo se omiten: pesan y el panel no los usa."""
+
+_MODULE_SUMMARY_FIELDS = ("status", "is_conclusive", "findings_count", "max_severity")
+
+RECORDED_BY_VALUES = frozenset({"api", "scheduler"})
+"""Origenes validos de un escaneo del historial: la API (panel, API key) o el
+worker de monitoreo programado."""
 
 
-def record_scan(uid: str, domain: str, report: dict[str, Any]) -> ScanRecord:
+def _module_summary(report: dict[str, Any]) -> dict[str, dict[str, Any]] | None:
+    """Estado de cada modulo, sin `detail`.
+
+    El monitoreo lo necesita para comparar escaneos con certeza: un hallazgo
+    solo es "nuevo" si su modulo fue concluyente la vez anterior. Sin esto, una
+    caida puntual de un modulo haria aparecer como nuevos todos sus hallazgos.
+    """
+    modules = report.get("modules")
+    if not isinstance(modules, dict):
+        return None
+    return {
+        str(name): {key: outcome.get(key) for key in _MODULE_SUMMARY_FIELDS if key in outcome}
+        for name, outcome in modules.items()
+        if isinstance(outcome, dict)
+    }
+
+
+def record_scan(
+    uid: str,
+    domain: str,
+    report: dict[str, Any],
+    *,
+    recorded_by: str = "api",
+) -> ScanRecord:
     """Guarda un escaneo en `scans/{scanId}` y actualiza el resumen del dominio.
 
     Lo llama la API tras un escaneo autenticado. Que sea el servidor quien
@@ -257,12 +297,18 @@ def record_scan(uid: str, domain: str, report: dict[str, Any]) -> ScanRecord:
     El documento del dominio debe existir (lo crea `register_domain`); el
     `set(merge=True)` sobre el resumen no lo crearia con la forma completa.
 
+    Args:
+        recorded_by: origen del escaneo, uno de `RECORDED_BY_VALUES`. El
+            worker semanal usa "scheduler" para distinguirlo en el historial.
+
     Raises:
-        ValueError: uid o dominio vacios.
+        ValueError: uid o dominio vacios, o `recorded_by` desconocido.
         Exception: fallo de Firestore, que la API registra sin ocultar el
             resultado del escaneo al usuario.
     """
     uid, domain = _domain_key(uid, domain)
+    if recorded_by not in RECORDED_BY_VALUES:
+        raise ValueError(f"recorded_by debe ser uno de {sorted(RECORDED_BY_VALUES)}")
 
     db = init_firebase_admin()
     domain_ref = db.collection("users").document(uid).collection("domains").document(domain)
@@ -272,7 +318,10 @@ def record_scan(uid: str, domain: str, report: dict[str, Any]) -> ScanRecord:
 
     now = firestore.SERVER_TIMESTAMP
     scan_doc: dict[str, Any] = {key: report.get(key) for key in _SCAN_FIELDS if key in report}
-    scan_doc.update({"uid": uid, "recordedBy": "api", "createdAt": now, "updatedAt": now})
+    modules = _module_summary(report)
+    if modules is not None:
+        scan_doc["module_status"] = modules
+    scan_doc.update({"uid": uid, "recordedBy": recorded_by, "createdAt": now, "updatedAt": now})
 
     summary = {
         "domain": domain,
@@ -298,7 +347,14 @@ def record_scan(uid: str, domain: str, report: dict[str, Any]) -> ScanRecord:
     except (TypeError, ValueError):
         scan_count = 0
 
-    logger.info("users/%s/domains/%s escaneo registrado (%s, total=%d)", uid, domain, scan_ref.id, scan_count)
+    logger.info(
+        "users/%s/domains/%s escaneo registrado (%s, total=%d, origen=%s)",
+        uid,
+        domain,
+        scan_ref.id,
+        scan_count,
+        recorded_by,
+    )
     return ScanRecord(domain=domain, scan_id=scan_ref.id, scan_count=scan_count)
 
 
@@ -362,6 +418,9 @@ def _adopt_in_transaction(
     scan_ref = scans_ref.document(requested_id) if requested_id else scans_ref.document()
     now = firestore.SERVER_TIMESTAMP
     scan_doc: dict[str, Any] = {key: report.get(key) for key in _SCAN_FIELDS if key in report}
+    modules = _module_summary(report)
+    if modules is not None:
+        scan_doc["module_status"] = modules
     scan_doc.update(
         {
             "uid": uid,
@@ -453,34 +512,65 @@ def _register_in_transaction(
     domain: str,
     plan: str,
     limit: int,
+    client_ref: Any = None,
+    client_id: str | None = None,
 ) -> DomainRegistration:
     """Cuerpo de la transaccion: lecturas primero, escritura al final.
 
     Separado de `register_domain` para poder probarlo con dobles de Firestore
     sin necesitar el runtime transaccional real.
+
+    Con `client_id`, el cliente del CRM se lee dentro de la misma transaccion:
+    si alguien lo borra a la vez, la asociacion falla en vez de quedar colgada.
     """
     snapshot = doc_ref.get(transaction=transaction)
     existing = list(domains_ref.get(transaction=transaction))
+    if client_ref is not None and not client_ref.get(transaction=transaction).exists:
+        raise ClientNotFound(str(client_id))
     count = len(existing)
 
     if snapshot.exists:
-        return DomainRegistration(domain, created=False, count=count, limit=limit, plan=plan)
+        current_client = (snapshot.to_dict() or {}).get("clientId")
+        if client_id is not None and current_client != client_id:
+            transaction.set(
+                doc_ref,
+                {"clientId": client_id, "updatedAt": firestore.SERVER_TIMESTAMP},
+                merge=True,
+            )
+            current_client = client_id
+        return DomainRegistration(
+            domain, created=False, count=count, limit=limit, plan=plan, client_id=current_client
+        )
 
     if count >= limit:
         raise DomainQuotaExceeded(plan, count, limit)
 
-    transaction.set(doc_ref, _new_domain_document(domain))
-    return DomainRegistration(domain, created=True, count=count + 1, limit=limit, plan=plan)
+    document = _new_domain_document(domain)
+    if client_id is not None:
+        document["clientId"] = client_id
+    transaction.set(doc_ref, document)
+    return DomainRegistration(
+        domain, created=True, count=count + 1, limit=limit, plan=plan, client_id=client_id
+    )
 
 
-def register_domain(uid: str, domain: str, plan: str | None) -> DomainRegistration:
+def register_domain(
+    uid: str,
+    domain: str,
+    plan: str | None,
+    *,
+    client_id: str | None = None,
+) -> DomainRegistration:
     """Da de alta `domain` para `uid` respetando la cuota de `plan`.
 
     Idempotente: si el dominio ya existe no cuenta contra la cuota ni se
-    modifica, y se devuelve `created=False`.
+    modifica, y se devuelve `created=False`. La unica excepcion es
+    `client_id`: si llega, el dominio (nuevo o existente) queda asociado a ese
+    cliente del CRM de la agencia.
 
     Raises:
         ValueError: uid o dominio vacios.
+        ClientNotFound: `client_id` no existe en `users/{uid}/clients`.
         DomainQuotaExceeded: el alta superaria el limite del plan.
         Exception: cualquier fallo de Firestore se propaga tal cual para que la
             API lo convierta en 503 y lo registre.
@@ -494,23 +584,33 @@ def register_domain(uid: str, domain: str, plan: str | None) -> DomainRegistrati
     limit = domain_limit_for(plan_key)
 
     db = init_firebase_admin()
-    domains_ref = db.collection("users").document(uid).collection("domains")
+    user_ref = db.collection("users").document(uid)
+    domains_ref = user_ref.collection("domains")
     doc_ref = domains_ref.document(domain)
+    client_ref = user_ref.collection("clients").document(client_id) if client_id else None
 
     @_transactional
     def _run(transaction: Any) -> DomainRegistration:
         return _register_in_transaction(
-            transaction, domains_ref, doc_ref, domain=domain, plan=plan_key, limit=limit
+            transaction,
+            domains_ref,
+            doc_ref,
+            domain=domain,
+            plan=plan_key,
+            limit=limit,
+            client_ref=client_ref,
+            client_id=client_id,
         )
 
     result = _run(db.transaction())
     logger.info(
-        "users/%s/domains/%s %s (plan=%s %d/%d)",
+        "users/%s/domains/%s %s (plan=%s %d/%d cliente=%s)",
         uid,
         domain,
         "creado" if result.created else "ya existia",
         plan_key,
         result.count,
         limit,
+        result.client_id,
     )
     return result

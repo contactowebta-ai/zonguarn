@@ -8,6 +8,7 @@ from unittest import mock
 import domain_registry
 from domain_registry import (
     RESCAN_PLANS,
+    ClientNotFound,
     DomainQuotaExceeded,
     ScanAlreadyRecorded,
     _adopt_in_transaction,
@@ -407,6 +408,66 @@ class TestRegisterInTransaction(unittest.TestCase):
         tx, _ = self._run({}, "u1", "empresa.com", "free")
         self.assertEqual(tx.reads[-1], "users/u1/domains/*")
 
+    def test_asocia_client_id_si_el_cliente_existe(self):
+        store = {"users/u1/clients/cli-1": {"name": "Ferretería"}}
+        db = _Db(store)
+        tx = db.transaction()
+        user = db.collection("users").document("u1")
+        result = _register_in_transaction(
+            tx,
+            user.collection("domains"),
+            user.collection("domains").document("empresa.com"),
+            domain="empresa.com",
+            plan="agencia",
+            limit=25,
+            client_ref=user.collection("clients").document("cli-1"),
+            client_id="cli-1",
+        )
+        self.assertTrue(result.created)
+        self.assertEqual(result.client_id, "cli-1")
+        self.assertEqual(store["users/u1/domains/empresa.com"]["clientId"], "cli-1")
+
+    def test_client_id_inexistente_se_rechaza(self):
+        db = _Db({})
+        tx = db.transaction()
+        user = db.collection("users").document("u1")
+        with self.assertRaises(ClientNotFound) as ctx:
+            _register_in_transaction(
+                tx,
+                user.collection("domains"),
+                user.collection("domains").document("empresa.com"),
+                domain="empresa.com",
+                plan="agencia",
+                limit=25,
+                client_ref=user.collection("clients").document("cli-404"),
+                client_id="cli-404",
+            )
+        self.assertEqual(ctx.exception.client_id, "cli-404")
+        self.assertNotIn("users/u1/domains/empresa.com", db.store)
+
+    def test_reasocia_un_dominio_existente(self):
+        store = {
+            **_domains("u1", "empresa.com"),
+            "users/u1/clients/cli-2": {"name": "Otro"},
+        }
+        db = _Db(store)
+        tx = db.transaction()
+        user = db.collection("users").document("u1")
+        result = _register_in_transaction(
+            tx,
+            user.collection("domains"),
+            user.collection("domains").document("empresa.com"),
+            domain="empresa.com",
+            plan="agencia",
+            limit=25,
+            client_ref=user.collection("clients").document("cli-2"),
+            client_id="cli-2",
+        )
+        self.assertFalse(result.created)
+        self.assertEqual(result.client_id, "cli-2")
+        self.assertEqual(store["users/u1/domains/empresa.com"]["clientId"], "cli-2")
+        self.assertEqual(store["users/u1/domains/empresa.com"]["scanCount"], 1)
+
 
 # --- Envoltura publica -----------------------------------------------------------
 
@@ -539,6 +600,30 @@ class TestAdoptScan(unittest.TestCase):
             result = adopt_scan("u1", "empresa.com", _report())
         self.assertTrue(usado["decorado"])
         self.assertEqual(result.scan_count, 1)
+
+
+class TestRecordScanOrigin(unittest.TestCase):
+    """`recorded_by` y el resumen de modulos que necesita el monitoreo."""
+
+    def _record_as(self, recorded_by):
+        store = _domains("u1", "empresa.com", scan_count=1)
+        db = _Db(store)
+        with mock.patch.object(domain_registry, "init_firebase_admin", return_value=db), \
+             mock.patch.object(domain_registry.firestore, "Increment", _Increment):
+            record = record_scan("u1", "empresa.com", _report(), recorded_by=recorded_by)
+        return store[f"users/u1/domains/empresa.com/scans/{record.scan_id}"]
+
+    def test_scheduler_queda_registrado(self):
+        self.assertEqual(self._record_as("scheduler")["recordedBy"], "scheduler")
+
+    def test_origen_desconocido_se_rechaza(self):
+        with self.assertRaises(ValueError):
+            self._record_as("cliente")
+
+    def test_guarda_estado_de_modulos_sin_detalle(self):
+        scan = self._record_as("api")
+        self.assertEqual(scan["module_status"], {"ssl_tls": {"status": "completed"}})
+        self.assertNotIn("detail", str(scan["module_status"]))
 
 
 if __name__ == "__main__":

@@ -24,8 +24,14 @@ class _FakeDocument:
         self.path = path
 
     def set(self, data, merge=False):
+        from firebase_admin import firestore as fb_firestore
+
         current = self.store.get(self.path, {})
-        current.update(data)
+        for key, value in data.items():
+            if value is fb_firestore.DELETE_FIELD:
+                current.pop(key, None)
+            else:
+                current[key] = value
         self.store[self.path] = current
 
     def get(self):
@@ -126,6 +132,8 @@ class TestApplyCheckoutCompleted(unittest.TestCase):
         self.assertEqual(store["customers/uid-1/payments/cs_test"]["plan"], "starter")
         self.assertEqual(store["users/uid-1"]["subscriptionStatus"], "active")
         self.assertEqual(store["users/uid-1"]["plan"], "starter")
+        self.assertEqual(store["users/uid-1"]["stripeCustomerId"], "cus_1")
+        self.assertNotIn("stripeSubscriptionId", store["users/uid-1"])
 
     def test_pago_unico_sube_de_free_a_starter(self):
         # Alta nueva (free) que paga los $19: el webhook es quien asigna starter.
@@ -166,6 +174,7 @@ class TestApplyCheckoutCompleted(unittest.TestCase):
             stripe_billing.apply_checkout_session_completed(session)
 
         self.assertEqual(store["users/uid-2"]["plan"], "business")
+        self.assertEqual(store["users/uid-2"]["stripeSubscriptionId"], "sub_99")
         self.assertEqual(store["customers/uid-2/subscriptions/sub_99"]["status"], "active")
 
     def test_sin_uid_ni_email_no_escribe(self):
@@ -235,7 +244,7 @@ class TestSubscriptionEvents(unittest.TestCase):
         self.assertEqual(saved["currentPeriodEnd"], 1_800_000_000)
 
     def test_deleted_revoca_acceso_y_marca_cancelada(self):
-        store = {"users/uid-3": {"plan": "agencia"}}
+        store = {"users/uid-3": {"plan": "agencia", "paidAt": "2026-03-01T00:00:00+00:00"}}
         db = _FakeClient(store)
         event = {
             "type": "customer.subscription.deleted",
@@ -257,6 +266,7 @@ class TestSubscriptionEvents(unittest.TestCase):
         # se regala un plan de pago por cancelar otro.
         self.assertEqual(store["users/uid-3"]["plan"], "free")
         self.assertEqual(store["users/uid-3"]["subscriptionStatus"], "canceled")
+        self.assertNotIn("paidAt", store["users/uid-3"])
         self.assertEqual(
             store["customers/uid-3/subscriptions/sub_deleted"]["status"],
             "canceled",
@@ -291,8 +301,9 @@ class TestSubscriptionEvents(unittest.TestCase):
     def test_cancelar_suscripcion_conserva_starter_si_se_pago(self):
         # Compro Starter ($19), luego Business; al cancelar Business vuelve a
         # Starter porque el pago unico esta registrado en customers/.../payments.
+        paid_at = "2026-01-15T00:00:00+00:00"
         store = {
-            "users/uid-5": {"plan": "business"},
+            "users/uid-5": {"plan": "business", "paidAt": paid_at},
             "customers/uid-5/payments/cs_starter": {"plan": "starter", "status": "paid"},
         }
         db = _FakeClient(store)
@@ -314,6 +325,37 @@ class TestSubscriptionEvents(unittest.TestCase):
 
         self.assertEqual(store["users/uid-5"]["plan"], "starter")
         self.assertEqual(store["users/uid-5"]["subscriptionStatus"], "canceled")
+        self.assertEqual(store["users/uid-5"]["paidAt"], paid_at)
+
+    def test_cancelar_restaura_paid_at_desde_el_pago_starter(self):
+        created = "2026-02-01T12:00:00+00:00"
+        store = {
+            "users/uid-5": {"plan": "business"},
+            "customers/uid-5/payments/cs_starter": {
+                "plan": "starter",
+                "status": "paid",
+                "createdAt": created,
+            },
+        }
+        db = _FakeClient(store)
+        event = {
+            "type": "customer.subscription.deleted",
+            "data": {
+                "object": {
+                    "id": "sub_gone",
+                    "customer": "cus_5",
+                    "status": "canceled",
+                    "metadata": {"firebaseUID": "uid-5"},
+                    "items": {"data": []},
+                }
+            },
+        }
+
+        with mock.patch.object(stripe_billing, "_init_firebase", return_value=db):
+            stripe_billing.apply_stripe_event(event)
+
+        self.assertEqual(store["users/uid-5"]["plan"], "starter")
+        self.assertEqual(store["users/uid-5"]["paidAt"], created)
 
     def test_un_pago_starter_no_confirmado_no_cuenta(self):
         store = {

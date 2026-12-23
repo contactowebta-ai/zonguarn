@@ -10,12 +10,31 @@ capas, por lo que generar o regenerar el documento no consume red ni tokens.
 
 from __future__ import annotations
 
+import base64
+import binascii
+import ipaddress
+import logging
+import socket
+import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import httpx
 from jinja2 import Environment, FileSystemLoader, StrictUndefined, select_autoescape
 
-__all__ = ["generate_executive_pdf", "render_executive_html"]
+__all__ = [
+    "REMOTE_FETCH_TIMEOUT_SECONDS",
+    "FetchedResource",
+    "assert_public_host",
+    "fetch_pdf_resource",
+    "generate_executive_pdf",
+    "render_executive_html",
+]
+
+logger = logging.getLogger("zonguarn.pdf")
 
 TEMPLATE_DIR = Path(__file__).resolve().parent / "templates"
 TEMPLATE_NAME = "report_template.html"
@@ -25,6 +44,178 @@ _SCORE_AMBER = "#c47b12"
 _SCORE_RED = "#b43a3a"
 _SCORE_UNKNOWN = "#64748b"
 _DEFAULT_BRAND = "Zonguarn"
+
+# Recursos externos del PDF (hoy, solo el logo de marca blanca). Los limites
+# acotan cuanto puede retener un servidor hostil al render: DNS y cada fase
+# HTTP tienen 3 s, y el cuerpo no puede superar 2 MB.
+REMOTE_FETCH_TIMEOUT_SECONDS = 3.0
+_MAX_RESOURCE_BYTES = 2 * 1024 * 1024
+_MAX_REDIRECTS = 3
+
+# `getaddrinfo` no acepta timeout. Resolver en un pool permite abandonar la
+# espera a los 3 s; el hilo bloqueado termina por su cuenta sin frenar el render.
+_DNS_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="zonguarn-pdf-dns")
+
+
+@dataclass(frozen=True)
+class FetchedResource:
+    """Recurso validado, listo para entregarse a WeasyPrint."""
+
+    url: str
+    body: bytes
+    mime_type: str
+
+
+def assert_public_host(
+    host: str, port: int, *, timeout: float = REMOTE_FETCH_TIMEOUT_SECONDS
+) -> None:
+    """Exige que `host` resuelva exclusivamente a direcciones públicas.
+
+    Basta una IP privada, loopback, link-local (metadata de nube) o reservada
+    entre las resueltas para rechazar: el atacante controla el DNS y podría
+    alternar respuestas.
+
+    Raises:
+        ValueError: host vacío, DNS fallido o lento, o alguna IP no pública.
+    """
+    if not host:
+        raise ValueError("La URL no contiene un hostname.")
+    future = _DNS_POOL.submit(socket.getaddrinfo, host, port, type=socket.SOCK_STREAM)
+    try:
+        infos = future.result(timeout=timeout)
+    except FutureTimeout:
+        future.cancel()
+        raise ValueError(f"La resolución DNS de {host} superó {timeout:.0f} s.") from None
+    except OSError as exc:
+        raise ValueError(f"No se pudo resolver {host}.") from exc
+
+    resolved = {str(info[4][0]).split("%", 1)[0] for info in infos}
+    if not resolved:
+        raise ValueError(f"{host} no devolvió direcciones.")
+    for address in resolved:
+        if not ipaddress.ip_address(address).is_global:
+            raise ValueError(f"{host} resolvió a una dirección no pública.")
+
+
+def _fetch_data_image(url: str) -> FetchedResource:
+    header, separator, payload = url[len("data:"):].partition(",")
+    if not separator:
+        raise ValueError("URI data: mal formada.")
+    params = [part.strip().lower() for part in header.split(";")]
+    mime_type = params[0]
+    if not mime_type.startswith("image/"):
+        raise ValueError("Solo se permiten URIs data:image/.")
+
+    raw = urllib.parse.unquote_to_bytes(payload)
+    if "base64" in params[1:]:
+        try:
+            body = base64.b64decode(raw, validate=False)
+        except (binascii.Error, ValueError) as exc:
+            raise ValueError("URI data:image/ con base64 inválido.") from exc
+    else:
+        body = raw
+    if len(body) > _MAX_RESOURCE_BYTES:
+        raise ValueError("La imagen embebida excede el tamaño máximo.")
+    return FetchedResource(url=url, body=body, mime_type=mime_type)
+
+
+def _public_transport() -> httpx.BaseTransport:
+    # Import diferido: headers_core arrastra el resto del motor de escaneo.
+    from headers_core import _PublicOnlyHTTPTransport
+
+    return _PublicOnlyHTTPTransport(verify=True)
+
+
+def _fetch_remote_image(
+    url: str, *, transport: httpx.BaseTransport | None = None
+) -> FetchedResource:
+    """Descarga una imagen HTTP(S) validando cada salto de redirección.
+
+    La validación previa de DNS rechaza pronto; el transporte público vuelve a
+    resolver, valida y fija la IP en la conexión TCP, cerrando el hueco de DNS
+    rebinding entre la comprobación y el uso.
+    """
+    current = url
+    for _ in range(_MAX_REDIRECTS + 1):
+        target = httpx.URL(current)
+        if target.scheme not in ("http", "https"):
+            raise ValueError("Solo se permiten redirecciones HTTP(S).")
+        if target.userinfo:
+            raise ValueError("La URL no puede incluir credenciales.")
+        port = target.port or (443 if target.scheme == "https" else 80)
+        assert_public_host(target.host, port)
+
+        with httpx.Client(
+            transport=transport or _public_transport(),
+            timeout=httpx.Timeout(REMOTE_FETCH_TIMEOUT_SECONDS),
+            follow_redirects=False,
+        ) as client:
+            with client.stream(
+                "GET",
+                target,
+                headers={"Accept": "image/*"},
+                extensions={"sni_hostname": target.host},
+            ) as response:
+                if response.is_redirect:
+                    location = response.headers.get("location")
+                    if not location:
+                        raise ValueError("Redirección sin cabecera Location.")
+                    current = str(target.join(location))
+                    continue
+                if response.status_code != 200:
+                    raise ValueError(f"El servidor respondió HTTP {response.status_code}.")
+                mime_type = response.headers.get("content-type", "").split(";", 1)[0]
+                mime_type = mime_type.strip().lower()
+                if not mime_type.startswith("image/"):
+                    raise ValueError("El recurso remoto no es una imagen.")
+                body = bytearray()
+                for chunk in response.iter_bytes():
+                    body.extend(chunk)
+                    if len(body) > _MAX_RESOURCE_BYTES:
+                        raise ValueError("La imagen remota excede el tamaño máximo.")
+                return FetchedResource(url=current, body=bytes(body), mime_type=mime_type)
+    raise ValueError("Demasiadas redirecciones.")
+
+
+def fetch_pdf_resource(
+    url: str, *, transport: httpx.BaseTransport | None = None
+) -> FetchedResource:
+    """Única puerta de red del render PDF.
+
+    Acepta `data:image/` y HTTP(S) hacia IPs públicas. Todo lo demás (file:,
+    rutas relativas que WeasyPrint convertiría en file://, ftp:, data: no
+    imagen) se rechaza para que el logo de marca blanca no sirva de SSRF ni de
+    lectura de archivos locales.
+    """
+    text = str(url or "").strip()
+    lowered = text.lower()
+    if lowered.startswith("data:"):
+        return _fetch_data_image(text)
+    if lowered.startswith(("http://", "https://")):
+        return _fetch_remote_image(text, transport=transport)
+    scheme = lowered.split(":", 1)[0] if ":" in lowered else "relativo"
+    raise ValueError(f"Esquema no permitido en el PDF: {scheme}.")
+
+
+def _safe_url_fetcher(url: str, *args: Any, **kwargs: Any) -> Any:
+    """`url_fetcher` de WeasyPrint respaldado por `fetch_pdf_resource`.
+
+    Un error aquí solo omite el recurso (WeasyPrint lo registra como aviso): un
+    logo inaccesible no debe impedir entregar el reporte.
+    """
+    from weasyprint.urls import URLFetcherResponse
+
+    try:
+        resource = fetch_pdf_resource(url)
+    except Exception as exc:
+        logger.warning("Recurso del PDF rechazado: %s", exc)
+        raise
+    return URLFetcherResponse(
+        url=resource.url,
+        body=resource.body,
+        headers={"Content-Type": resource.mime_type},
+    )
+
 
 def _template_environment() -> Environment:
     """Crea un entorno estricto y con escape HTML habilitado.
@@ -159,11 +350,11 @@ def _export_pdf(rendered_html: str, output: Path) -> None:
             "https://doc.courtbouillon.org/weasyprint/stable/first_steps.html"
         ) from exc
 
-    # `base_url` permite que futuras imagenes o fuentes relativas a templates/
-    # se resuelvan igual sin importar desde que directorio se ejecute el proceso.
-    HTML(string=rendered_html, base_url=str(TEMPLATE_DIR)).write_pdf(
-        target=str(output)
-    )
+    HTML(
+        string=rendered_html,
+        base_url=str(TEMPLATE_DIR),
+        url_fetcher=_safe_url_fetcher,
+    ).write_pdf(target=str(output))
 
 
 def generate_executive_pdf(
