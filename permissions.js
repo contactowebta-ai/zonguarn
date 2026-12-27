@@ -59,20 +59,19 @@ const ACTIVE_SUBSCRIPTION_STATUSES = Object.freeze(["active", "trialing"]);
 /**
  * Plan efectivo a partir del documento users/{uid}.
  *
- * Validación defensiva, espejo de `_plan_grants_access` en main.py: "starter"
- * lo asigna el webhook tras cobrar y deja `paidAt`. Un documento con plan
- * starter sin esa evidencia (alta heredada, escritura manual) se trata como
- * free en la interfaz; el servidor lo rechazaría igualmente.
+ * Validación defensiva, espejo de `plan_grants_access` en stripe_billing.py:
+ * - business/agencia: la suscripción debe estar activa o en prueba. Con un cobro
+ *   pendiente (`past_due`, `unpaid`) el perfil conserva el plan, pero no da acceso.
+ * - starter: pago único; basta la evidencia del cobro que deja el webhook
+ *   (`paidAt` o un estado activo).
+ * Sin eso se trata como free en la interfaz: el servidor lo rechazaría igualmente.
  */
 export function effectivePlan(data) {
   const plan = String((data && data.plan) || "").trim().toLowerCase();
   if (!plan) return DEFAULT_PLAN;
-  if (plan === "starter") {
-    const status = String((data && data.subscriptionStatus) || "").trim().toLowerCase();
-    const paid = Boolean(data && data.paidAt) || ACTIVE_SUBSCRIPTION_STATUSES.includes(status);
-    if (!paid) return DEFAULT_PLAN;
-  }
-  return plan;
+  const status = String(data.subscriptionStatus || "").trim().toLowerCase();
+  if (ACTIVE_SUBSCRIPTION_STATUSES.includes(status)) return plan;
+  return plan === "starter" && data.paidAt ? plan : DEFAULT_PLAN;
 }
 
 export async function fetchUserPlan(uid) {

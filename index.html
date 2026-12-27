@@ -512,8 +512,6 @@
 
       <p id="error-detail" class="mt-6 text-pretty text-[16px] leading-[1.7] text-muted"></p>
 
-      <pre id="error-hint" hidden class="mt-7 overflow-x-auto rounded-2xl bg-canvas p-5 font-mono text-[11px] leading-relaxed text-muted"></pre>
-
       <div class="mt-12 flex flex-col gap-3 sm:flex-row">
         <button id="error-retry" type="button"
           class="rounded-2xl bg-ink px-8 py-4 text-[15px] font-semibold tracking-[-0.01em] text-paper outline-none transition hover:bg-ink/88 focus-visible:ring-4 focus-visible:ring-ink/25 active:scale-[0.99]">
@@ -973,10 +971,6 @@
     const codeEl   = document.getElementById('error-code');
     const titleEl  = document.getElementById('error-title');
     const detailEl = document.getElementById('error-detail');
-    const hintEl   = document.getElementById('error-hint');
-
-    hintEl.hidden = true;
-    hintEl.textContent = '';
 
     // Un 400 es culpa del dato escrito: se corrige en el formulario, no aqui.
     if (failure.status === 400) {
@@ -995,19 +989,12 @@
         'rechazarlo. Puede reintentar.';
     } else if (failure instanceof TypeError) {
       // fetch rechaza con TypeError cuando no hay red, el servidor esta caido
-      // o CORS bloqueo la respuesta. Es el fallo mas probable en desarrollo.
-      codeEl.textContent = 'Sin conexión con la API';
-      titleEl.textContent = 'No pudimos alcanzar el motor de escaneo';
+      // o CORS bloqueo la respuesta.
+      codeEl.textContent = 'Sin conexión';
+      titleEl.textContent = 'No pudimos conectar con Zonguarn';
       detailEl.textContent =
-        'La petición no llegó al servidor. Verifique que la API esté levantada y ' +
-        'que permita el origen de esta página.';
-      hintEl.hidden = false;
-      hintEl.textContent =
-        `POST ${SCAN_ENDPOINT}\n\n` +
-        '# Levantar la API\n' +
-        'uvicorn main:app --reload\n\n' +
-        '# Y abrir esta página desde el mismo origen\n' +
-        'http://127.0.0.1:8000/';
+        'Revise su conexión a internet e intente de nuevo. Si el problema continúa, ' +
+        'vuelva a intentarlo en unos minutos.';
     } else if (failure.status === 504) {
       codeEl.textContent = 'Error 504';
       titleEl.textContent = 'El escaneo excedió el tiempo del servidor';
@@ -1257,7 +1244,7 @@
 
   /* Se guarda antes de que el navegador siga el enlace (no se cancela la
      navegación): al volver al dashboard, ya autenticado o con el pago hecho,
-     el reporte aparece cargado sin repetir el escaneo. */
+     el panel registra ese dominio sin que el usuario tenga que relanzarlo. */
   document.getElementById('unlock-btn').addEventListener('click', stashPendingScan);
   document.getElementById('error-back').addEventListener('click', showLanding);
 

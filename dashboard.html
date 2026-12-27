@@ -128,6 +128,14 @@
 
     <div id="workspace" class="px-5 py-8 sm:px-8 lg:px-10">
 
+      <div id="connection-note" hidden role="alert" class="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-5 py-4">
+        <p id="connection-note-text" class="text-[13px] text-amber-900"></p>
+        <button type="button" id="connection-retry"
+          class="rounded-xl bg-slate-900 px-4 py-2 text-[13px] font-semibold text-white outline-none transition-all duration-200 hover:bg-slate-800 active:scale-95 disabled:opacity-50">
+          Reintentar
+        </button>
+      </div>
+
       <section id="panel-resumen" class="panel space-y-6" data-panel="resumen">
         <div class="flex flex-wrap items-end justify-between gap-4">
           <div>
@@ -138,6 +146,10 @@
             class="rounded-xl bg-slate-900 px-4 py-2.5 text-[13px] font-semibold text-white outline-none transition-all duration-200 hover:bg-slate-800 active:scale-95 disabled:opacity-50">
             Re-escaneo manual
           </button>
+        </div>
+
+        <div id="checkout-note" hidden role="status" class="rounded-xl border border-amber-200 bg-amber-50 px-5 py-4">
+          <p id="checkout-note-text" class="text-[13px] text-amber-900"></p>
         </div>
 
         <div id="rescan-note" hidden class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-5 py-4">
@@ -408,10 +420,14 @@
   const remediationUrl = (scanId) => `/api/v1/scans/${encodeURIComponent(scanId)}/remediation`;
   const SCAN_COLLECTION = 'escaneos';
   // Escaneo hecho en la landing antes de registrarse/pagar. index.html lo deja
-  // en sessionStorage al pulsar "Desbloquear"; aquí se consume una sola vez.
+  // en sessionStorage al pulsar "Desbloquear"; se borra cuando adopt-scan lo
+  // registra o lo rechaza de forma definitiva.
   const PENDING_SCAN_KEY = 'zonguarn.pendingScan';
   const PENDING_SCAN_MAX_AGE_MS = 24 * 60 * 60 * 1000;
   const REQUEST_TIMEOUT_MS = 95_000;
+  // Margen para que el webhook de Stripe actualice el plan tras pagar (~16 s).
+  const CHECKOUT_POLL_ATTEMPTS = 8;
+  const CHECKOUT_POLL_INTERVAL_MS = 2_000;
   const LABEL = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/;
   const SEVERITY_CHIP = {
     critical: 'bg-red-100 text-red-700',
@@ -444,6 +460,13 @@
      descendente. Firestore es la fuente de verdad: se rellena en la carga y se
      actualiza tras cada escritura confirmada, nunca antes. */
   let domainCache = [];
+  /* Lecturas de Firestore que fallaron. Sin ellas no se afirma nada sobre la
+     cuenta (ni "Free" ni "0 dominios") y las cuotas las decide el servidor. */
+  let planUnavailable = false;
+  let domainsUnavailable = false;
+  // La cuenta tiene plan recurrente, aunque el cobro esté pendiente.
+  let hasSubscription = false;
+  let confirmingCheckout = false;
 
   const app = document.getElementById('app');
   const emailNode = document.getElementById('session-email');
@@ -453,6 +476,11 @@
   const rescanBtn = document.getElementById('rescan-btn');
   const rescanNote = document.getElementById('rescan-note');
   const rescanNoteText = document.getElementById('rescan-note-text');
+  const connectionNote = document.getElementById('connection-note');
+  const connectionNoteText = document.getElementById('connection-note-text');
+  const connectionRetryBtn = document.getElementById('connection-retry');
+  const checkoutNote = document.getElementById('checkout-note');
+  const checkoutNoteText = document.getElementById('checkout-note-text');
   const manageBillingBtn = document.getElementById('manage-billing-btn');
   const billingStatus = document.getElementById('billing-status');
   const addDomainBtn = document.getElementById('add-domain-btn');
@@ -524,6 +552,7 @@
   }
 
   function quotaReached() {
+    if (planUnavailable || domainsUnavailable) return false;
     return domainCache.length >= domainLimit();
   }
 
@@ -547,7 +576,7 @@
   }
 
   function rescanBlocked(domain) {
-    return Boolean(domain) && scanCountOf(domain) >= 1 && !canRescan();
+    return Boolean(domain) && !planUnavailable && scanCountOf(domain) >= 1 && !canRescan();
   }
 
   function rescanMessage(domain) {
@@ -595,6 +624,7 @@
     }
     const snap = await getDocs(query(domainsCollection(uid), orderBy('lastScanAt', 'desc')));
     domainCache = snap.docs.map((item) => ({ id: item.id, ...item.data() }));
+    domainsUnavailable = false;
   }
 
   function upsertDomainCache(entry) {
@@ -687,20 +717,17 @@
     renderDomains();
   }
 
-  /* Adopta el reporte de la landing vía API. Las reglas niegan write en
-     domains/ y scans/: esta es la única forma de persistirlo. */
-  async function adoptPendingViaApi(domain, report) {
+  /* Pide a la API que registre el escaneo inicial del dominio. El servidor lo
+     mide de nuevo y devuelve ese reporte: el guardado en el navegador es
+     manipulable, así que ni se envía. */
+  async function adoptPendingViaApi(domain) {
     const user = getFirebaseAuth().currentUser;
     if (!user) throw new Error('Sesión no disponible. Vuelva a iniciar sesión.');
     const idToken = await user.getIdToken();
     const response = await fetch(adoptScanUrl(domain), {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-        Authorization: `Bearer ${idToken}`,
-      },
-      body: JSON.stringify({ report }),
+      headers: { Accept: 'application/json', Authorization: `Bearer ${idToken}` },
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
     const payload = await response.json().catch(() => null);
     if (!response.ok) {
@@ -737,7 +764,20 @@
     return { ...data, scan_id: data.scan_id || snap.docs[0].id };
   }
 
-  async function fetchLatestScan(uid, userData) {
+  /* Escaneo con el que abre el panel. Manda el historial por dominio, que es
+     donde escribe la API; los documentos anteriores a él solo se consultan si
+     la cuenta no tiene ningún escaneo registrado ahí. Un dominio recién dado
+     de alta (scanCount 0) figura primero en la caché pero no tiene escaneos. */
+  async function fetchInitialScan(uid, userData) {
+    for (const item of domainCache) {
+      if (item.scanCount === 0) continue;
+      const report = await fetchLatestDomainScan(uid, item.id);
+      if (report) return report;
+    }
+    return fetchLegacyScan(uid, userData);
+  }
+
+  async function fetchLegacyScan(uid, userData) {
     if (!uid) return null;
     try {
       const snap = await getDoc(scanDocRef(uid));
@@ -759,17 +799,16 @@
     renderResults(report, domain, { persist: false });
   }
 
+  /* Id del propio reporte, nunca el del último escaneo del dominio: el plan de
+     IA se generaría sobre un escaneo distinto del que se ve en pantalla. */
   function scanIdOf(report) {
     if (!report || typeof report !== 'object') return '';
     const history = report.history && typeof report.history === 'object' ? report.history : {};
-    const domain = String(report.domain || lastDomain || '').trim();
-    const tracked = domain ? domainCache.find((item) => item.id === domain) : null;
     const candidates = [
       report.scan_id,
       report.scanId,
       history.scan_id,
       report.lastScanId,
-      tracked && tracked.lastScanId,
     ];
     for (const value of candidates) {
       const id = String(value || '').trim();
@@ -808,6 +847,12 @@
     return typeof value === 'string' && value.trim() ? value : '';
   }
 
+  /* Mismo criterio que la API: solo hay plan para hallazgos critical/high. */
+  function needsRemediation(report) {
+    const findings = Array.isArray(report && report.findings) ? report.findings : [];
+    return findings.some((item) => ['critical', 'high'].includes(item && item.severity));
+  }
+
   function syncRemediationPanel(report) {
     const panel = document.getElementById('remediation-panel');
     const button = document.getElementById('remediation-generate-btn');
@@ -830,8 +875,12 @@
     }
     body.hidden = true;
     body.replaceChildren();
-    button.hidden = !paid || !scanId;
+    const needed = needsRemediation(report);
+    button.hidden = !paid || !scanId || !needed;
     button.disabled = false;
+    if (paid && !needed) {
+      status.textContent = 'Este escaneo no tiene hallazgos críticos ni altos: no requiere plan de acción.';
+    }
   }
 
   const remediationGenerateBtn = document.getElementById('remediation-generate-btn');
@@ -861,14 +910,13 @@
     }
   });
 
-  /* Lee y borra el escaneo que la landing dejó pendiente. Devuelve null si no
-     hay nada, si está corrupto o si es demasiado viejo para seguir siendo
-     representativo. Se borra siempre: es un pase de un solo uso. */
-  function consumePendingScan() {
+  /* Lee, sin borrarlo, el escaneo que la landing dejó pendiente. Devuelve null
+     si no hay nada; si está corrupto o es demasiado viejo para seguir siendo
+     representativo, además lo descarta. */
+  function readPendingScan() {
     let raw = null;
     try {
       raw = sessionStorage.getItem(PENDING_SCAN_KEY);
-      if (raw !== null) sessionStorage.removeItem(PENDING_SCAN_KEY);
     } catch {
       return null;
     }
@@ -877,21 +925,21 @@
       const parsed = JSON.parse(raw);
       const report = parsed && parsed.report;
       const savedAt = Number(parsed && parsed.savedAt) || 0;
-      if (!storedReportLooksValid(report)) return null;
-      if (savedAt && Date.now() - savedAt > PENDING_SCAN_MAX_AGE_MS) return null;
-      return report;
+      const expired = savedAt && Date.now() - savedAt > PENDING_SCAN_MAX_AGE_MS;
+      if (storedReportLooksValid(report) && !expired) return report;
     } catch (error) {
       console.error('Escaneo pendiente ilegible:', error);
-      return null;
     }
+    clearPendingScan();
+    return null;
   }
 
-  /* Pinta el escaneo pendiente y lo persiste en Firestore, de modo que el
-     usuario no tenga que repetir el escaneo que hizo antes de registrarse. */
-  function adoptPendingScan(report) {
-    const domain = String(report.domain || '').trim();
-    if (domain) input.value = domain;
-    renderResults(report, domain, { persist: true, history: true });
+  function clearPendingScan() {
+    try {
+      sessionStorage.removeItem(PENDING_SCAN_KEY);
+    } catch {
+      /* storage bloqueado: tampoco se pudo leer */
+    }
   }
 
   function gravityClass(count) {
@@ -975,6 +1023,14 @@
   /* La cuota se refleja en tres sitios a la vez para que no haya ambigüedad:
      el contador, el botón de añadir y la nota con la llamada a ampliar. */
   function applyQuotaUi() {
+    if (planUnavailable || domainsUnavailable) {
+      domainsQuota.textContent = '—';
+      domainsCaption.textContent = 'No se pudieron cargar los datos de tu cuenta.';
+      addDomainBtn.disabled = true;
+      addDomainBtn.setAttribute('aria-disabled', 'true');
+      domainsQuotaNote.hidden = true;
+      return;
+    }
     const used = domainCache.length;
     const max = domainLimit();
     const full = used >= max;
@@ -1003,10 +1059,12 @@
     applyQuotaUi();
     applyRescanUi();
     domainList.replaceChildren();
-    if (!domainCache.length) {
+    if (domainsUnavailable || !domainCache.length) {
       const empty = document.createElement('li');
       empty.className = 'px-5 py-8 text-center text-[14px] text-slate-500';
-      empty.textContent = 'Todavía no hay dominios. Lance un escaneo para registrar el primero.';
+      empty.textContent = domainsUnavailable
+        ? 'No se pudieron cargar tus dominios.'
+        : 'Todavía no hay dominios. Lance un escaneo para registrar el primero.';
       domainList.appendChild(empty);
       return;
     }
@@ -1177,7 +1235,14 @@
     showScanView('loading');
     try {
       const report = await requestScan(domain);
-      renderResults(report, domain);
+      renderResults(report, domain, { persist: true });
+      if (report.history && report.history.recorded === false) {
+        showDomainError('El escaneo terminó, pero no se pudo guardar en el historial. El PDF y el plan de IA no incluirán este resultado.');
+      } else {
+        // Este escaneo ya es el inicial del dominio: el de la landing sobra.
+        const pending = readPendingScan();
+        if (pending && pending.domain === lastDomain) clearPendingScan();
+      }
     } catch (error) {
       console.error(error);
       showScanView(lastDomain ? 'results' : 'empty');
@@ -1654,70 +1719,97 @@
   }
 
   function applyPlanCopy() {
-    badge.textContent = `Plan: ${PLAN_LABEL[userPlan] || PLAN_LABEL[DEFAULT_PLAN]}`;
+    badge.textContent = planUnavailable
+      ? 'Plan: no disponible'
+      : `Plan: ${PLAN_LABEL[userPlan] || PLAN_LABEL[DEFAULT_PLAN]}`;
+    // Con el cobro pendiente el plan no da acceso, pero el portal de Stripe es
+    // donde se regulariza el pago: ese botón tiene que seguir a mano.
+    if (hasSubscription) manageBillingBtn.classList.remove('hidden');
     // Business y Agencia re-escanean sin tope; para el resto el botón está
     // oculto por data-plan-requerido y la nota explica el porqué.
     rescanBtn.textContent = 'Re-escaneo manual';
     // El texto de "Mis dominios" depende de la cuota: lo gestiona applyQuotaUi.
   }
 
-  /* El escaneo que viene de la landing se adopta respetando la cuota: el alta
-     la confirma el servidor. Si la deniega, se muestra el resultado igualmente
-     (el usuario vino a verlo) pero no se registra, y se explica por qué. */
-  async function adoptPendingRespectingQuota(report) {
-    const domain = String(report.domain || '').trim();
-    if (domain) input.value = domain;
-    if (!canTrack(domain)) {
-      renderResults(report, domain, { persist: false });
-      showDomainError(quotaMessage());
-      return;
-    }
-    // Dominio ya escaneado y plan sin re-escaneo: se muestra y se guarda como
-    // "último escaneo" del usuario, pero no entra en el historial del dominio.
-    if (rescanBlocked(domain)) {
-      renderResults(report, domain, { persist: false });
-      showDomainError(rescanMessage(domain));
-      return;
-    }
-    try {
-      await ensureDomainRegistered(domain);
-      const history = await adoptPendingViaApi(domain, report);
-      report.history = history;
-    } catch (error) {
-      console.error('No se pudo adoptar el escaneo pendiente:', error);
-      renderResults(report, domain, { persist: false });
-      showDomainError(error.message || 'No se pudo guardar el escaneo.');
-      if (error.status === 403) {
-        loadDomains(currentUid).then(renderDomains).catch(() => {});
-      }
-      return;
-    }
-    adoptPendingScan(report);
+  function showConnectionNote(message) {
+    connectionNoteText.textContent = message;
+    connectionNote.hidden = false;
   }
 
+  /* El escaneo que viene de la landing se adopta respetando la cuota: el alta
+     la confirma el servidor. Si la deniega, se muestra el resultado igualmente
+     (el usuario vino a verlo) pero no se registra, y se explica por qué.
+     Solo un rechazo definitivo lo descarta; ante una sesión caducada o un
+     fallo del servidor se conserva para reintentar. */
+  async function adoptPendingRespectingQuota(pending) {
+    const domain = String(pending.domain || '').trim();
+    input.value = domain;
+    const reject = (message) => {
+      clearPendingScan();
+      renderResults(pending, domain, { persist: false });
+      showDomainError(message);
+    };
+    if (!canTrack(domain)) {
+      reject(quotaMessage());
+      return;
+    }
+    if (rescanBlocked(domain)) {
+      reject(rescanMessage(domain));
+      return;
+    }
+    loadingHost.textContent = domain;
+    showScanView('loading');
+    scanBtn.disabled = true;
+    try {
+      await ensureDomainRegistered(domain);
+      const report = await adoptPendingViaApi(domain);
+      clearPendingScan();
+      renderResults(report, domain, { persist: true });
+    } catch (error) {
+      console.error('No se pudo adoptar el escaneo pendiente:', error);
+      // Sin `status` la petición no llegó a responderse: el texto es del navegador.
+      const message = error.status ? error.message : 'Revisa tu conexión e inténtalo de nuevo.';
+      if (error.status === 400 || error.status === 403) {
+        reject(message);
+        loadDomains(currentUid).then(renderDomains).catch(() => {});
+        return;
+      }
+      renderResults(pending, domain, { persist: false });
+      showConnectionNote(`No se pudo guardar tu escaneo de ${domain}. ${message}`);
+    } finally {
+      scanBtn.disabled = false;
+    }
+  }
+
+  /* No se pudo leer la cuenta: se muestra la carcasa con el aviso y sin afirmar
+     nada sobre el plan. Las funciones de pago quedan ocultas hasta saberlo. */
   function revealSignedInShell(user) {
-    currentUid = (user && user.uid) || '';
-    emailNode.textContent = (user && (user.email || user.displayName)) || '';
+    currentUid = user.uid;
+    emailNode.textContent = user.email || user.displayName || '';
     userPlan = DEFAULT_PLAN;
+    planUnavailable = true;
+    domainsUnavailable = true;
+    hasSubscription = false;
     domainCache = [];
     applyPlanGates(userPlan);
     applyPlanCopy();
     showTab('resumen');
-    const pending = consumePendingScan();
-    if (pending) {
-      adoptPendingScan(pending);
-    } else {
-      renderDomains();
-      showScanView('empty');
-    }
+    renderDomains();
+    const pending = readPendingScan();
+    if (pending) restoreScan(pending);
+    else showScanView('none');
+    showConnectionNote('No pudimos cargar los datos de tu cuenta. Revisa tu conexión e inténtalo de nuevo.');
     app.classList.remove('hidden');
   }
 
   async function openDashboard(user) {
     currentUid = user.uid;
-    userPlan = normalizePlan(await initPlanAccess(user)) || DEFAULT_PLAN;
+    const plan = normalizePlan(await initPlanAccess(user)) || DEFAULT_PLAN;
     const userSnap = await getDoc(doc(getDb(), 'users', user.uid));
     const data = userSnap.exists() ? (userSnap.data() || {}) : {};
+    userPlan = plan;
+    planUnavailable = false;
+    hasSubscription = ['business', 'agencia'].includes(normalizePlan(data.plan));
     emailNode.textContent = user.email || (data && data.email) || user.displayName || '';
     applyPlanCopy();
     applyAccountSettings(data);
@@ -1730,46 +1822,100 @@
     } catch (error) {
       logSubscriptionError(error, 'domains');
       domainCache = [];
+      domainsUnavailable = true;
+      showConnectionNote('No pudimos cargar tus dominios. Revisa tu conexión e inténtalo de nuevo.');
     }
     renderDomains();
+    app.classList.remove('hidden');
+    // Sin esperar: registrar el escaneo de la landing puede tardar un minuto.
+    confirmCheckout(user);
 
     // Prioridad al escaneo que el usuario trae de la landing: es más reciente
     // que cualquier histórico y es lo que vino a ver tras registrarse o pagar.
-    const pending = consumePendingScan();
+    const pending = readPendingScan();
     if (pending) {
       await adoptPendingRespectingQuota(pending);
-      app.classList.remove('hidden');
+      return;
+    }
+    if (domainsUnavailable) {
+      showScanView('none');
       return;
     }
 
     try {
-      let stored = await fetchLatestScan(user.uid, data || {});
-      // Sin "último escaneo" global pero con dominios registrados (p. ej. tras
-      // limpiar escaneos/{uid}): se recupera desde el historial del más reciente.
-      if (!stored && domainCache.length) {
-        stored = await fetchLatestDomainScan(user.uid, domainCache[0].id);
-      }
+      const stored = await fetchInitialScan(user.uid, data);
       if (stored) restoreScan(stored);
       else showScanView('empty');
     } catch (error) {
       logSubscriptionError(error, 'scan');
-      showScanView('empty');
+      showScanView('none');
+      showConnectionNote('No pudimos cargar tu último escaneo. Revisa tu conexión e inténtalo de nuevo.');
     }
-    app.classList.remove('hidden');
   }
 
-  getFirebaseAuth().onAuthStateChanged(async (user) => {
-    if (!user) {
-      window.location.replace('login.html');
-      return;
+  /* Vuelta de Stripe (?checkout=success): el plan lo asigna el webhook, que
+     puede llegar después que el usuario. Mientras figure como free se avisa y
+     se vuelve a consultar. Si no llega a tiempo, el parámetro se conserva para
+     que recargar la página lo intente de nuevo. */
+  async function confirmCheckout(user) {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('checkout') !== 'success') return;
+    if (confirmingCheckout) return; // "Reintentar" vuelve a pasar por aquí.
+
+    if (userPlan === DEFAULT_PLAN) {
+      confirmingCheckout = true;
+      checkoutNoteText.textContent = 'Confirmando tu pago…';
+      checkoutNote.hidden = false;
+      for (let attempt = 0; attempt < CHECKOUT_POLL_ATTEMPTS; attempt += 1) {
+        await new Promise((resolve) => window.setTimeout(resolve, CHECKOUT_POLL_INTERVAL_MS));
+        if (currentUid !== user.uid) return;
+        try {
+          userPlan = normalizePlan(await initPlanAccess(user)) || DEFAULT_PLAN;
+        } catch (error) {
+          logSubscriptionError(error, 'checkout');
+        }
+        if (userPlan !== DEFAULT_PLAN) break;
+      }
+      confirmingCheckout = false;
+      applyPlanCopy();
+      if (userPlan === DEFAULT_PLAN) {
+        checkoutNoteText.textContent = 'Tu pago aún no aparece confirmado. Recarga esta página en unos minutos para ver tu plan.';
+        return;
+      }
+      renderDomains();
+      syncRemediationPanel(lastReport);
+      checkoutNote.hidden = true;
     }
 
+    url.searchParams.delete('checkout');
+    window.history.replaceState(null, '', url);
+  }
+
+  async function startDashboard(user) {
+    connectionRetryBtn.disabled = true;
+    connectionNote.hidden = true;
     try {
       await openDashboard(user);
     } catch (error) {
       logSubscriptionError(error, 'session');
       revealSignedInShell(user);
+    } finally {
+      connectionRetryBtn.disabled = false;
     }
+  }
+
+  connectionRetryBtn.addEventListener('click', () => {
+    const user = getFirebaseAuth().currentUser;
+    if (user) startDashboard(user);
+    else window.location.replace('login.html');
+  });
+
+  getFirebaseAuth().onAuthStateChanged((user) => {
+    if (!user) {
+      window.location.replace('login.html');
+      return undefined;
+    }
+    return startDashboard(user);
   });
 </script>
 </body>

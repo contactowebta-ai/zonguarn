@@ -2,8 +2,18 @@
 
 from __future__ import annotations
 
+import base64
+import json
+import os
 import unittest
+from functools import partial
+from types import SimpleNamespace
 from unittest import mock
+
+import firebase_admin
+from firebase_admin import auth as firebase_auth
+from firebase_admin import credentials
+from google.auth.exceptions import DefaultCredentialsError
 
 import stripe_billing
 
@@ -452,6 +462,166 @@ class TestCreateBillingPortalSession(unittest.TestCase):
         init.assert_not_called()
 
 
+class TestCheckoutPlanVerificado(unittest.TestCase):
+    """El plan que se activa es siempre el del precio que se cobra."""
+
+    STARTER = "prod_VAH61vnYjVVezY"
+    AGENCIA = "prod_VAH7zokiIRrKaw"
+
+    def _checkout(self, price, **ids):
+        with mock.patch.object(stripe_billing, "configure_stripe"), \
+             mock.patch.object(
+                 stripe_billing.stripe.Price, "retrieve", return_value=price
+             ), \
+             mock.patch.object(
+                 stripe_billing.stripe.checkout.Session,
+                 "create",
+                 return_value={"id": "cs_1", "url": "https://checkout.stripe.com/c/pay/cs_1"},
+             ) as self.create:
+            return stripe_billing.create_checkout_session(
+                uid="uid-1",
+                customer_email="pago@empresa.com",
+                success_url="https://app.example/dashboard.html?checkout=success",
+                cancel_url="https://app.example/paquetes.html?checkout=cancel",
+                **ids,
+            )
+
+    def test_precio_de_starter_con_producto_agencia_se_rechaza(self):
+        with self.assertLogs("zonguarn.stripe", level="WARNING") as logs, \
+             self.assertRaises(ValueError):
+            self._checkout(
+                {"type": "one_time", "product": self.STARTER},
+                price_id="price_starter",
+                product_id=self.AGENCIA,
+            )
+        self.assertIn(self.AGENCIA, logs.output[0])
+        self.create.assert_not_called()
+
+    def test_solo_price_id_deriva_el_producto_de_stripe(self):
+        self._checkout(
+            {"type": "one_time", "product": self.STARTER}, price_id="price_starter"
+        )
+        metadata = self.create.call_args.kwargs["metadata"]
+        self.assertEqual(metadata["productId"], self.STARTER)
+        # Lo que lee el webhook al confirmarse el pago.
+        self.assertEqual(
+            stripe_billing._plan_from_session({"metadata": metadata}), "starter"
+        )
+
+    def test_producto_coincidente_se_acepta(self):
+        self._checkout(
+            {"type": "recurring", "product": self.AGENCIA},
+            price_id="price_agencia",
+            product_id=self.AGENCIA,
+        )
+        self.assertEqual(
+            self.create.call_args.kwargs["metadata"]["productId"], self.AGENCIA
+        )
+
+    def test_acepta_el_producto_expandido_y_como_objeto(self):
+        for product in ({"id": self.STARTER}, SimpleNamespace(id=self.STARTER)):
+            with self.subTest(product=type(product).__name__):
+                self._checkout(
+                    SimpleNamespace(type="one_time", product=product),
+                    price_id="price_starter",
+                )
+                self.assertEqual(
+                    self.create.call_args.kwargs["metadata"]["productId"], self.STARTER
+                )
+
+    def test_precio_ajeno_al_catalogo_se_rechaza(self):
+        for product in ("prod_barato", None):
+            with self.subTest(product=product), self.assertRaises(ValueError):
+                self._checkout(
+                    {"type": "one_time", "product": product}, price_id="price_otro"
+                )
+            self.create.assert_not_called()
+
+
+class _SinCredencial(credentials.Base):
+    def get_credential(self):
+        return None
+
+
+class TestVerifyFirebaseIdToken(unittest.TestCase):
+    """Fallo del servidor → FirebaseUnavailable; token malo → otra excepción."""
+
+    def _verify(self, token="token", *, init=None, verify=None):
+        with mock.patch.object(stripe_billing, "init_firebase_admin", side_effect=init), \
+             mock.patch.object(
+                 stripe_billing.firebase_auth, "verify_id_token", side_effect=verify
+             ):
+            return stripe_billing.verify_firebase_id_token(token)
+
+    def _verify_con_sdk_real(self, token, options):
+        """Ejercita el SDK de verdad; falla antes de necesitar la red."""
+        # App con nombre propio: otras pruebas pueden haber creado la de por defecto.
+        app = firebase_admin.initialize_app(_SinCredencial(), options, name=self.id())
+        self.addCleanup(firebase_admin.delete_app, app)
+        verify = partial(firebase_auth.verify_id_token, app=app)
+        with mock.patch.object(stripe_billing, "init_firebase_admin"), \
+             mock.patch.object(stripe_billing.firebase_auth, "verify_id_token", verify), \
+             mock.patch.dict("os.environ"):
+            for key in ("GOOGLE_CLOUD_PROJECT", "GCLOUD_PROJECT"):
+                os.environ.pop(key, None)
+            stripe_billing.verify_firebase_id_token(token)
+
+    @staticmethod
+    def _jwt(payload):
+        def encode(part):
+            raw = json.dumps(part).encode()
+            return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+
+        return ".".join((encode({"alg": "RS256", "kid": "k"}), encode(payload), "c2ln"))
+
+    def test_fallos_de_inicializacion(self):
+        for exc in (
+            RuntimeError("ADC missing"),
+            ValueError("FIREBASE_SERVICE_ACCOUNT_JSON inválido"),
+            FileNotFoundError("serviceAccount.json"),
+        ):
+            with self.subTest(exc=type(exc).__name__), \
+                 self.assertRaises(stripe_billing.FirebaseUnavailable):
+                self._verify(init=exc)
+
+    def test_fallos_de_credenciales_y_certificados(self):
+        for exc in (
+            DefaultCredentialsError("could not load"),
+            firebase_auth.CertificateFetchError("sin red", cause=None),
+        ):
+            with self.subTest(exc=type(exc).__name__), \
+                 self.assertRaises(stripe_billing.FirebaseUnavailable):
+                self._verify(verify=exc)
+
+    def test_token_invalido_o_caducado_no_es_fallo_del_servidor(self):
+        for exc in (
+            firebase_auth.InvalidIdTokenError("firma"),
+            firebase_auth.ExpiredIdTokenError("caducado", cause=None),
+        ):
+            with self.subTest(exc=type(exc).__name__), self.assertRaises(type(exc)):
+                self._verify(verify=exc)
+
+    def test_token_vacio_es_del_usuario(self):
+        with self.assertRaises(ValueError):
+            self._verify("")
+
+    def test_sdk_real_token_malformado(self):
+        with self.assertRaises(firebase_auth.InvalidIdTokenError):
+            self._verify_con_sdk_real("basura", {"projectId": "demo"})
+
+    def test_sdk_real_token_de_otro_proyecto(self):
+        # Su mensaje menciona "service account": clasificar por texto daría 503.
+        with self.assertRaises(firebase_auth.InvalidIdTokenError) as ctx:
+            self._verify_con_sdk_real(
+                self._jwt({"aud": "otro", "iss": "x", "sub": "u"}), {"projectId": "demo"}
+            )
+        self.assertIn("service account", str(ctx.exception))
+
+    def test_sdk_real_sin_project_id(self):
+        with self.assertRaises(stripe_billing.FirebaseUnavailable):
+            self._verify_con_sdk_real(self._jwt({"aud": "demo"}), {})
+
+
 class TestCreateCheckoutSession(unittest.TestCase):
     def test_vincula_uid_y_conserva_urls_dinamicas(self):
         with mock.patch.object(stripe_billing, "configure_stripe"), \
@@ -463,7 +633,7 @@ class TestCreateCheckoutSession(unittest.TestCase):
              mock.patch.object(
                  stripe_billing.stripe.Price,
                  "retrieve",
-                 return_value={"type": "recurring"},
+                 return_value={"type": "recurring", "product": "prod_VAH72CuOqvoCPh"},
              ), \
              mock.patch.object(
                  stripe_billing.stripe.checkout.Session,
@@ -476,7 +646,7 @@ class TestCreateCheckoutSession(unittest.TestCase):
             result = stripe_billing.create_checkout_session(
                 uid="uid-1",
                 customer_email="pago@empresa.com",
-                product_id="prod_business",
+                product_id="prod_VAH72CuOqvoCPh",
                 success_url="https://app.example/dashboard.html?checkout=success",
                 cancel_url="https://app.example/paquetes.html?checkout=cancel",
             )

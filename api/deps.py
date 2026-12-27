@@ -15,7 +15,12 @@ from typing import Any
 
 from fastapi import HTTPException, Request, status
 
-from stripe_billing import get_user_profile, plan_grants_access, verify_firebase_id_token
+from stripe_billing import (
+    FirebaseUnavailable,
+    get_user_profile,
+    plan_grants_access,
+    verify_firebase_id_token,
+)
 
 logger = logging.getLogger("zonguarn.api")
 
@@ -39,10 +44,17 @@ def _bearer_token(request: Request, detail: str) -> str:
 
 
 async def require_uid(request: Request, detail: str = "Inicie sesión para continuar.") -> str:
-    """uid de la sesión de Firebase del Bearer; 401 si falta o no es válida."""
+    """uid de la sesión de Firebase del Bearer; 401 si falta o no es válida y
+    503 si el servidor no puede verificarla."""
     token = _bearer_token(request, detail)
     try:
         decoded = await asyncio.to_thread(verify_firebase_id_token, token)
+    except FirebaseUnavailable as exc:
+        logger.error("Firebase Admin no disponible en %s: %s", request.url.path, exc, exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="No se pudo verificar la sesión en el servidor.",
+        ) from exc
     except Exception as exc:
         logger.info("Token de Firebase rechazado en %s: %s", request.url.path, exc)
         raise HTTPException(

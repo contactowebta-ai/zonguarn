@@ -447,13 +447,16 @@ def _adopt_in_transaction(
 
 
 def adopt_scan(uid: str, domain: str, report: dict[str, Any]) -> ScanRecord:
-    """Adopta el reporte de la landing como escaneo inicial del dominio.
+    """Registra el escaneo inicial de un dominio que llega desde la landing.
+
+    `report` debe salir del motor (`DomainScanReport.to_dict()`), nunca del
+    navegador: de aqui se alimentan el PDF y el plan de IA.
 
     Solo procede si `scanCount == 0`. La comprobacion y la escritura van
     dentro de una transaccion: dos pestañas no pueden colar dos adopciones.
 
-    El documento se marca `recordedBy: "api"` igual que los escaneos del
-    panel. El cliente no escribe en `scans/`.
+    El documento se marca `recordedBy: "api"`, igual que los escaneos del
+    panel, y `source: "adopt-scan"`. El cliente no escribe en `scans/`.
 
     Raises:
         ValueError: uid, dominio o reporte vacios.

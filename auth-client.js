@@ -173,6 +173,17 @@ export async function startCheckoutSession(catalogId) {
   window.location.assign(data.url);
 }
 
+// Quien llama redirige en cuanto esto termina, y la navegación cancelaría una
+// escritura en curso. Un fallo no bloquea el acceso: la cuenta ya existe y el
+// perfil se vuelve a intentar en el siguiente inicio de sesión.
+async function saveProfileBeforeLeaving(user, extras) {
+  try {
+    await ensureUserProfile(user, extras);
+  } catch (error) {
+    console.error("No se pudo guardar el perfil:", error);
+  }
+}
+
 export async function signUpWithEmail({ name, company, email, password }) {
   const auth = getFirebaseAuth();
   const credential = await createUserWithEmailAndPassword(auth, email, password);
@@ -187,11 +198,9 @@ export async function signUpWithEmail({ name, company, email, password }) {
       /* storage puede estar bloqueado */
     }
   }
-  ensureUserProfile(credential.user, {
+  await saveProfileBeforeLeaving(credential.user, {
     displayName: trimmedName,
     company: company || null,
-  }).catch((error) => {
-    console.error("Detalle del error de Auth:", error);
   });
   return credential.user;
 }
@@ -199,9 +208,7 @@ export async function signUpWithEmail({ name, company, email, password }) {
 export async function signInWithEmail({ email, password }) {
   const auth = getFirebaseAuth();
   const credential = await signInWithEmailAndPassword(auth, email, password);
-  ensureUserProfile(credential.user).catch((error) => {
-    console.error("Detalle del error de Auth:", error);
-  });
+  await saveProfileBeforeLeaving(credential.user);
   return credential.user;
 }
 

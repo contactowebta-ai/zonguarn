@@ -20,13 +20,17 @@ Ejecutar:  python -m unittest test_api -v
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import unittest
 from datetime import datetime, timezone
 from unittest import mock
 
+import stripe
 from fastapi.testclient import TestClient
+from firebase_admin.auth import InvalidIdTokenError
+from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 import main
 from ai_translator import (
@@ -38,6 +42,7 @@ from ai_translator import (
 from core_types import ScanStatus, Severity
 from domain_registry import DomainStatus, ScanRecord
 from orchestrator import DomainScanReport, ModuleOutcome
+from stripe_billing import FirebaseUnavailable
 
 SCAN_URL = "/api/v1/scan"
 TRANSLATE_URL = "/api/v1/translate"
@@ -914,6 +919,32 @@ class TestScanRateLimit(unittest.TestCase):
         self.assertTrue(all(response.status_code == 200 for response in responses))
         self.assertEqual(scanner.await_count, 3)
 
+    def test_detras_del_proxy_cada_visitante_tiene_su_cuota(self):
+        # Mismo middleware que activa `--proxy-headers` en el Dockerfile.
+        app = ProxyHeadersMiddleware(main.app, trusted_hosts="*")
+        scanner = mock.AsyncMock(return_value=_report())
+        with mock.patch.object(main, "scan_domain_async", scanner), \
+             mock.patch.object(main, "SCAN_RATE_LIMIT_REQUESTS", 1):
+            with TestClient(app) as client:
+                codigos = [
+                    client.post(
+                        SCAN_URL,
+                        json={"domain": "ejemplo.com"},
+                        headers={"X-Forwarded-For": ip},
+                    ).status_code
+                    for ip in ("203.0.113.1", "203.0.113.2", "203.0.113.1")
+                ]
+        self.assertEqual(codigos, [200, 200, 429])
+
+    def test_el_contenedor_arranca_confiando_en_el_proxy(self):
+        dockerfile = (main.PROJECT_ROOT / "Dockerfile").read_text(encoding="utf-8")
+        linea = next(x for x in dockerfile.splitlines() if x.startswith("CMD "))
+        comando = json.loads(linea.removeprefix("CMD "))
+        self.assertEqual(comando[:2], ["uvicorn", "main:app"])
+        self.assertIn("--proxy-headers", comando)
+        # En forma exec no hay shell: unas comillas llegarían literales a uvicorn.
+        self.assertIn("--forwarded-allow-ips=*", comando)
+
 
 # ---------------------------------------------------------------------------
 # Salud y contrato
@@ -984,6 +1015,49 @@ class TestCreateCheckoutSession(unittest.TestCase):
             success_url="https://app.example/dashboard.html?checkout=success",
             cancel_url="https://app.example/paquetes.html?checkout=cancel",
         )
+
+    def _post_autenticado(self, *, verify=None, create=None):
+        verify = verify or {"return_value": {"uid": "uid-1", "email": "a@b.com"}}
+        with mock.patch.object(main, "verify_firebase_id_token", **verify), \
+             mock.patch.object(main, "create_checkout_session", **(create or {})) as creado:
+            with TestClient(main.app) as client:
+                respuesta = client.post(
+                    CHECKOUT_SESSION_URL,
+                    headers={"Authorization": "Bearer firebase-token"},
+                    json=self.PAYLOAD,
+                )
+        return respuesta, creado
+
+    def test_fallo_de_stripe_es_503_sin_filtrar_detalles(self):
+        for exc in (
+            stripe.APIConnectionError("red caída sk_live_secreto"),
+            stripe.AuthenticationError("Invalid API Key provided: sk_live_secreto"),
+            stripe.RateLimitError("sk_live_secreto"),
+            stripe.InvalidRequestError("No such price: sk_live_secreto", param="price"),
+        ):
+            with self.subTest(exc=type(exc).__name__), \
+                 self.assertLogs("zonguarn.api", level="ERROR"):
+                respuesta, _ = self._post_autenticado(create={"side_effect": exc})
+                self.assertEqual(respuesta.status_code, 503)
+                self.assertEqual(respuesta.json()["error"], "service_unavailable")
+                self.assertNotIn("sk_live_secreto", respuesta.text)
+
+    def test_precio_que_no_es_del_producto_es_400(self):
+        respuesta, _ = self._post_autenticado(
+            create={"side_effect": ValueError("El priceId no pertenece al productId indicado.")}
+        )
+        self.assertEqual(respuesta.status_code, 400)
+
+    def test_firebase_caido_es_503_y_token_invalido_401(self):
+        for exc, esperado in (
+            (FirebaseUnavailable("ADC missing"), 503),
+            (InvalidIdTokenError("caducado"), 401),
+        ):
+            with self.subTest(esperado=esperado):
+                respuesta, creado = self._post_autenticado(verify={"side_effect": exc})
+                self.assertEqual(respuesta.status_code, esperado)
+                self.assertNotIn("ADC", respuesta.text)
+                creado.assert_not_called()
 
     def test_endpoint_obsoleto_ya_no_existe(self):
         with TestClient(main.app) as client:
@@ -1463,26 +1537,36 @@ class TestCreateDomain(unittest.TestCase):
 
 
 class TestAdoptScan(unittest.TestCase):
-    """POST /api/v1/domains/{domain}/adopt-scan: solo si scanCount == 0."""
+    """POST /api/v1/domains/{domain}/adopt-scan: solo si scanCount == 0.
+
+    Lo que se registra lo mide el motor (`_report()`, score 55). `REPORT` es lo
+    que podría enviar un navegador manipulado.
+    """
 
     HEADERS = {"Authorization": "Bearer firebase-token"}
     REPORT = {
         "domain": "ejemplo.com",
-        "security_score": 70,
+        "scan_id": "id-elegido-por-el-cliente",
+        "security_score": 100,
         "score_available": True,
-        "findings": [{"code": "HDR_HSTS_MISSING", "severity": "high", "title": "t"}],
-        "findings_summary": {"high": 1, "total": 1},
+        "findings": [{"code": "INVENTADO", "severity": "critical", "title": "t"}],
+        "findings_summary": {"critical": 1, "total": 1},
         "scanned_at": "2026-10-24T20:00:00+00:00",
     }
 
-    def _post(self, *, status, adopt=None, profile=None, token=None, body=None, url=None):
+    def _post(
+        self, *, status, adopt=None, profile=None, token=None, body=None, url=None, engine=None
+    ):
+        self.engine = engine or mock.AsyncMock(side_effect=lambda domain, **_: _report(domain))
         adopt = adopt or mock.Mock(return_value=ScanRecord("ejemplo.com", "adopt-1", 1))
         token = token or mock.Mock(return_value={"uid": "uid-1"})
         with mock.patch.object(main, "verify_firebase_id_token", token), mock.patch.object(
             main, "get_user_profile", return_value=profile or {"plan": "starter", "paidAt": "x"}
         ), mock.patch.object(
             main, "get_domain_status", return_value=status
-        ), mock.patch.object(main, "adopt_scan", adopt):
+        ), mock.patch.object(main, "adopt_scan", adopt), mock.patch.object(
+            main, "scan_domain_async", self.engine
+        ):
             with TestClient(main.app) as client:
                 respuesta = client.post(
                     url or ADOPT_SCAN_URL,
@@ -1500,18 +1584,56 @@ class TestAdoptScan(unittest.TestCase):
         respuesta, adopt = self._post(status=_domain_status(plan="starter", scan_count=0))
         self.assertEqual(respuesta.status_code, 200)
         self.assertEqual(
-            respuesta.json(),
+            respuesta.json()["history"],
             {"recorded": True, "scan_id": "adopt-1", "scan_count": 1},
         )
         uid, domain, report = adopt.call_args.args
         self.assertEqual((uid, domain), ("uid-1", "ejemplo.com"))
-        self.assertEqual(report["security_score"], 70)
         self.assertEqual(report["domain"], "ejemplo.com")
+
+    def test_el_reporte_del_navegador_no_llega_al_historial(self):
+        respuesta, adopt = self._post(status=_domain_status(plan="starter", scan_count=0))
+        self.engine.assert_awaited_once()
+        self.assertEqual(adopt.call_args.args[2], _report().to_dict())
+        self.assertEqual(respuesta.json()["security_score"], 55)
+        self.assertNotIn("INVENTADO", respuesta.text)
+        self.assertNotIn("id-elegido-por-el-cliente", respuesta.text)
+
+    def test_no_necesita_cuerpo(self):
+        with mock.patch.object(
+            main, "verify_firebase_id_token", return_value={"uid": "uid-1"}
+        ), mock.patch.object(main, "get_user_profile", return_value={}), mock.patch.object(
+            main, "get_domain_status", return_value=_domain_status(plan="free", scan_count=0)
+        ), mock.patch.object(
+            main, "adopt_scan", return_value=ScanRecord("ejemplo.com", "a", 1)
+        ), mock.patch.object(
+            main, "scan_domain_async", mock.AsyncMock(return_value=_report())
+        ), TestClient(main.app) as client:
+            respuesta = client.post(ADOPT_SCAN_URL, headers=self.HEADERS)
+        self.assertEqual(respuesta.status_code, 200)
+
+    def test_si_el_motor_no_termina_no_se_registra_nada(self):
+        for exc, esperado in ((asyncio.TimeoutError(), 504), (RuntimeError("motor"), 500)):
+            with self.subTest(esperado=esperado):
+                respuesta, adopt = self._post(
+                    status=_domain_status(plan="starter", scan_count=0),
+                    engine=mock.AsyncMock(side_effect=exc),
+                )
+                self.assertEqual(respuesta.status_code, esperado)
+                adopt.assert_not_called()
+
+    def test_cuenta_para_el_limite_por_ip(self):
+        with mock.patch.object(main, "SCAN_RATE_LIMIT_REQUESTS", 0):
+            respuesta, adopt = self._post(status=_domain_status(plan="starter", scan_count=0))
+        self.assertEqual(respuesta.status_code, 429)
+        self.engine.assert_not_awaited()
+        adopt.assert_not_called()
 
     def test_rechaza_si_ya_hay_un_escaneo(self):
         respuesta, adopt = self._post(status=_domain_status(plan="starter", scan_count=1))
         self.assertEqual(respuesta.status_code, 403)
         self.assertIn("ya se registró", respuesta.json()["detail"])
+        self.engine.assert_not_awaited()
         adopt.assert_not_called()
 
     def test_carrera_en_firestore_tambien_es_403(self):
@@ -1904,12 +2026,46 @@ class TestUsersMe(unittest.TestCase):
         with mock.patch.object(
             main,
             "verify_firebase_id_token",
-            side_effect=RuntimeError("DefaultCredentialsError: could not load"),
+            side_effect=FirebaseUnavailable("DefaultCredentialsError: could not load"),
         ):
             with TestClient(main.app) as client:
                 respuesta = client.get(USERS_ME_URL, headers={"Authorization": "Bearer tok"})
         self.assertEqual(respuesta.status_code, 503)
         self.assertEqual(respuesta.json()["error"], "service_unavailable")
+
+    def test_token_de_otro_proyecto_es_401(self):
+        # El mensaje real de Firebase menciona "service account" sin que falle
+        # ninguna credencial del servidor.
+        with mock.patch.object(
+            main,
+            "verify_firebase_id_token",
+            side_effect=InvalidIdTokenError(
+                "incorrect aud claim... same Firebase project as the service account"
+            ),
+        ):
+            with TestClient(main.app) as client:
+                respuesta = client.get(USERS_ME_URL, headers={"Authorization": "Bearer tok"})
+        self.assertEqual(respuesta.status_code, 401)
+
+
+class TestSesionFirebaseCompartida(unittest.TestCase):
+    """`_authenticated_firebase_user` da servicio al resto de rutas de main.py."""
+
+    def test_distingue_servidor_de_token(self):
+        for exc, esperado in (
+            (FirebaseUnavailable("ADC missing"), 503),
+            (InvalidIdTokenError("caducado"), 401),
+        ):
+            with self.subTest(esperado=esperado), \
+                 mock.patch.object(main, "verify_firebase_id_token", side_effect=exc), \
+                 TestClient(main.app) as client:
+                respuesta = client.post(
+                    DOMAINS_URL,
+                    headers={"Authorization": "Bearer tok"},
+                    json={"domain": "ejemplo.com"},
+                )
+                self.assertEqual(respuesta.status_code, esperado)
+                self.assertNotIn("ADC", respuesta.text)
 
 
 class TestOpenApi(_ApiTestCase):

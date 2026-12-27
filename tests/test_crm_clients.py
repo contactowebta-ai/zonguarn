@@ -13,6 +13,7 @@ import unittest
 from unittest import mock
 
 from fastapi.testclient import TestClient
+from firebase_admin.auth import InvalidIdTokenError
 from pydantic import ValidationError
 
 import main
@@ -205,7 +206,9 @@ class _HttpCase(unittest.TestCase):
 
     def setUp(self) -> None:
         self.db = FakeDb()
-        self._patch(deps, "verify_firebase_id_token", return_value={"uid": "uid-1"})
+        self.token_mock = self._patch(
+            deps, "verify_firebase_id_token", return_value={"uid": "uid-1"}
+        )
         self.profile_mock = self._patch(deps, "get_user_profile", return_value=dict(self.profile))
         self._patch(crm_clients, "init_firebase_admin", return_value=self.db)
         self.client = TestClient(main.app)
@@ -269,6 +272,18 @@ class TestCrmHttp(_HttpCase):
 
     def test_sin_sesion_es_401(self):
         self.assertEqual(self.client.get(CLIENTS_URL).status_code, 401)
+
+    def test_distingue_fallo_de_firebase_de_token_invalido(self):
+        for exc, esperado in (
+            (deps.FirebaseUnavailable("ADC missing"), 503),
+            (InvalidIdTokenError("caducado"), 401),
+        ):
+            with self.subTest(esperado=esperado):
+                self.token_mock.side_effect = exc
+                respuesta = self.client.get(CLIENTS_URL, headers=BEARER)
+                self.assertEqual(respuesta.status_code, esperado)
+                self.assertNotIn("ADC", respuesta.text)
+        self.profile_mock.assert_not_called()
 
     def test_business_es_403(self):
         self.profile_mock.return_value = BUSINESS

@@ -91,6 +91,7 @@ from domain_registry import (
 from orchestrator import DomainScanReport, scan_domain_async
 from pdf_generator import generate_executive_pdf
 from stripe_billing import (
+    FirebaseUnavailable,
     create_billing_portal_session,
     create_checkout_session,
     get_user_profile,
@@ -371,15 +372,6 @@ class PdfReportRequest(TranslateRequest):
     """Identifica el dominio cuyo ultimo escaneo se renderizara como PDF."""
 
 
-class AdoptScanRequest(BaseModel):
-    """Reporte de la landing que se adopta como escaneo inicial del dominio."""
-
-    report: dict[str, Any] = Field(
-        ...,
-        description="Payload que index.html dejo en sessionStorage (zonguarn.pendingScan.report).",
-    )
-
-
 class BusinessTranslationResponse(BaseModel):
     finding_code: str
     titulo_amigable: str
@@ -582,20 +574,6 @@ app.include_router(stripe_webhooks.router)
 USERS_ME_PATH = f"{API_PREFIX}/users/me"
 
 
-def _admin_credential_failure(exc: Exception) -> bool:
-    text = str(exc).lower()
-    return any(
-        token in text
-        for token in (
-            "credential",
-            "service account",
-            "default credentials",
-            "initialize",
-            "the default firebase app does not exist",
-        )
-    )
-
-
 @app.middleware("http")
 async def require_firebase_bearer(request: Request, call_next):
     """Exige un ID token de Firebase en /api/v1/users/me."""
@@ -622,7 +600,7 @@ async def require_firebase_bearer(request: Request, call_next):
             exc,
             exc_info=True,
         )
-        if _admin_credential_failure(exc):
+        if isinstance(exc, FirebaseUnavailable):
             return JSONResponse(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 content={
@@ -1000,6 +978,9 @@ _SCAN_EXAMPLE: dict[str, Any] = {
 
 
 def _scan_client_ip(request: Request) -> str:
+    """IP del visitante. Detrás de un proxy solo es la real si uvicorn arranca
+    con `--proxy-headers --forwarded-allow-ips` (ver Dockerfile): es él quien
+    traslada `X-Forwarded-For` a `request.client`."""
     client = request.client
     return client.host if client and client.host else "unknown"
 
@@ -1035,6 +1016,64 @@ async def _enforce_scan_rate_limit(request: Request) -> None:
         clients[client_ip] = timestamps
         while len(clients) > SCAN_RATE_LIMIT_MAX_CLIENTS:
             clients.popitem(last=False)
+
+
+async def _run_engine(
+    request: Request,
+    domain: str,
+    *,
+    tenant_id: str | None = None,
+    domain_id: str | None = None,
+    scan_id: str | None = None,
+) -> DomainScanReport:
+    """Ejecuta el motor dentro del cupo de concurrencia y del tiempo maximo.
+
+    Raises:
+        HTTPException: 504 si excede el tiempo, 500 si el motor falla.
+    """
+    semaphore: asyncio.Semaphore = request.app.state.scan_semaphore
+
+    async with semaphore:
+        try:
+            report = await asyncio.wait_for(
+                scan_domain_async(
+                    domain,
+                    tenant_id=tenant_id,
+                    domain_id=domain_id,
+                    scan_id=scan_id,
+                ),
+                timeout=SCAN_TIMEOUT_SECONDS,
+            )
+        except asyncio.TimeoutError:
+            # `wait_for` deja de esperar, pero no cancela el hilo del escaneo:
+            # ese termina por su cuenta cuando sus propios presupuestos expiran.
+            logger.warning("El escaneo de %s excedio %.0fs", domain, SCAN_TIMEOUT_SECONDS)
+            raise HTTPException(
+                status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+                detail=(
+                    f"El escaneo de {domain} excedio el tiempo maximo de "
+                    f"{SCAN_TIMEOUT_SECONDS:.0f} s."
+                ),
+            ) from None
+        except HTTPException:
+            raise
+        except Exception as exc:
+            # El orquestador ya absorbe los fallos de cada modulo, asi que llegar
+            # aqui significa un defecto del motor, no un dominio problematico.
+            logger.exception("Fallo interno escaneando %s", domain)
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Error interno al ejecutar el escaneo.",
+            ) from exc
+
+    logger.info(
+        "Escaneo de %s: score=%s completo=%s en %s ms",
+        report.domain,
+        report.security_score,
+        report.is_complete,
+        report.duration_ms,
+    )
+    return report
 
 
 @app.post(
@@ -1086,49 +1125,12 @@ async def scan(request: Request, payload: ScanRequest) -> dict[str, Any]:
         if decoded is not None:
             scan_owner = await _authorize_user_scan(str(decoded["uid"]), payload.domain)
 
-    semaphore: asyncio.Semaphore = request.app.state.scan_semaphore
-
-    async with semaphore:
-        try:
-            report = await asyncio.wait_for(
-                scan_domain_async(
-                    payload.domain,
-                    tenant_id=payload.tenant_id,
-                    domain_id=payload.domain_id,
-                    scan_id=payload.scan_id,
-                ),
-                timeout=SCAN_TIMEOUT_SECONDS,
-            )
-        except asyncio.TimeoutError:
-            # `wait_for` deja de esperar, pero no cancela el hilo del escaneo:
-            # ese termina por su cuenta cuando sus propios presupuestos expiran.
-            logger.warning(
-                "El escaneo de %s excedio %.0fs", payload.domain, SCAN_TIMEOUT_SECONDS
-            )
-            raise HTTPException(
-                status_code=status.HTTP_504_GATEWAY_TIMEOUT,
-                detail=(
-                    f"El escaneo de {payload.domain} excedio el tiempo maximo de "
-                    f"{SCAN_TIMEOUT_SECONDS:.0f} s."
-                ),
-            ) from None
-        except HTTPException:
-            raise
-        except Exception as exc:
-            # El orquestador ya absorbe los fallos de cada modulo, asi que llegar
-            # aqui significa un defecto del motor, no un dominio problematico.
-            logger.exception("Fallo interno escaneando %s", payload.domain)
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="Error interno al ejecutar el escaneo.",
-            ) from exc
-
-    logger.info(
-        "Escaneo de %s: score=%s completo=%s en %s ms",
-        report.domain,
-        report.security_score,
-        report.is_complete,
-        report.duration_ms,
+    report = await _run_engine(
+        request,
+        payload.domain,
+        tenant_id=payload.tenant_id,
+        domain_id=payload.domain_id,
+        scan_id=payload.scan_id,
     )
     result = report.to_dict(include_details=payload.include_details)
     if scan_owner is not None:
@@ -1638,6 +1640,12 @@ async def _authenticated_firebase_user(
         )
     except HTTPException:
         raise
+    except FirebaseUnavailable as exc:
+        logger.error("Firebase Admin no disponible en %s: %s", request.url.path, exc, exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="No se pudo verificar la sesión en el servidor.",
+        ) from exc
     except Exception as exc:
         logger.info("Token de Firebase rechazado en %s: %s", request.url.path, exc)
         raise HTTPException(
@@ -1801,19 +1809,7 @@ async def users_me(request: Request) -> dict[str, Any]:
     """Lee el plan en Firestore. El Bearer token ya lo validó el middleware."""
     decoded = getattr(request.state, "firebase_user", None)
     if not isinstance(decoded, dict):
-        try:
-            decoded = await asyncio.to_thread(
-                verify_firebase_id_token,
-                _bearer_token(request, "Inicie sesión para ver su plan."),
-            )
-        except HTTPException:
-            raise
-        except Exception as exc:
-            logger.error("users/me: token de Firebase rechazado: %s", exc, exc_info=True)
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Sesión inválida.",
-            ) from exc
+        decoded = await _authenticated_firebase_user(request, "Inicie sesión para ver su plan.")
 
     uid = str(decoded.get("uid") or "")
     if not uid:
@@ -1940,25 +1936,31 @@ async def create_domain(
     f"{API_PREFIX}/domains/{{domain}}/adopt-scan",
     summary="Adopta el escaneo de la landing como historial inicial del dominio",
     responses={
-        200: {"description": "Escaneo adoptado y registrado por la API."},
-        400: {"model": ErrorResponse, "description": "Reporte o dominio inválido."},
+        200: {"description": "Dominio escaneado por el motor y registrado por la API."},
+        400: {"model": ErrorResponse, "description": "Dominio inválido."},
         401: {"model": ErrorResponse, "description": "Sin sesión de Firebase."},
         403: {
             "model": ErrorResponse,
             "description": "Dominio no registrado, cuota excedida o ya tiene un escaneo.",
         },
+        429: {"model": ErrorResponse, "description": "Límite por IP excedido."},
+        500: {"model": ErrorResponse, "description": "Error interno del motor."},
         503: {"model": ErrorResponse, "description": "Firestore no disponible."},
+        504: {"model": ErrorResponse, "description": "El escaneo excedio el tiempo maximo."},
     },
 )
-async def adopt_domain_scan(
-    request: Request, domain: str, payload: AdoptScanRequest
-) -> dict[str, Any]:
-    """Unica via para persistir el reporte de sessionStorage.
+async def adopt_domain_scan(request: Request, domain: str) -> dict[str, Any]:
+    """Convierte el escaneo de la landing en el escaneo inicial del dominio.
+
+    El reporte que guarda el navegador es manipulable, y del historial salen el
+    PDF y el plan de IA. Por eso el cuerpo de la peticion se ignora: el motor
+    vuelve a medir el dominio y solo se registra ese resultado.
 
     El dominio debe existir (POST /domains) y `scanCount` debe ser 0. Si ya
     hay un escaneo, 403: starter no puede colar un segundo resultado desde
-    la landing. El documento se escribe con `recordedBy: "api"`.
+    la landing. Responde como /scan: el reporte con su `history`.
     """
+    await _enforce_scan_rate_limit(request)
     decoded = await _authenticated_firebase_user(
         request, "Inicie sesión para guardar el escaneo."
     )
@@ -1983,10 +1985,9 @@ async def adopt_domain_scan(
             ),
         )
 
-    report = dict(payload.report)
-    report["domain"] = hostname
+    report = (await _run_engine(request, hostname)).to_dict()
     try:
-        result = await asyncio.to_thread(adopt_scan, uid, hostname, report)
+        record = await asyncio.to_thread(adopt_scan, uid, hostname, report)
     except ScanAlreadyRecorded as exc:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     except LookupError as exc:
@@ -2006,7 +2007,7 @@ async def adopt_domain_scan(
             detail="No se pudo guardar el escaneo. Intente de nuevo.",
         ) from exc
 
-    return result.to_dict()
+    return {**report, "history": record.to_dict()}
 
 
 @app.post(
@@ -2016,31 +2017,15 @@ async def adopt_domain_scan(
     responses={
         400: {"model": ErrorResponse, "description": "Producto o URLs inválidos."},
         401: {"model": ErrorResponse, "description": "Sin sesión de Firebase."},
-        503: {"model": ErrorResponse, "description": "Stripe no está configurado."},
+        503: {"model": ErrorResponse, "description": "Stripe o Firebase no disponibles."},
     },
 )
 async def checkout_session(
     request: Request, payload: CheckoutSessionRequest
 ) -> dict[str, str]:
     """Sustituye la Cloud Function: el pago se crea en este mismo proceso."""
-    try:
-        decoded = await asyncio.to_thread(verify_firebase_id_token, _bearer_token(request))
-    except HTTPException:
-        raise
-    except Exception as exc:
-        logger.info("Token de Firebase rechazado: %s", exc)
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Sesión inválida.",
-        ) from exc
-
-    uid = str(decoded.get("uid") or "")
-    if not uid:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Sesión inválida.",
-        )
-
+    decoded = await _authenticated_firebase_user(request, "Inicie sesión.")
+    uid = str(decoded["uid"])
     email = (payload.customer_email or decoded.get("email") or "").strip()
     try:
         return await asyncio.to_thread(
@@ -2062,6 +2047,13 @@ async def checkout_session(
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Stripe no está configurado en el servidor.",
+        ) from exc
+    except stripe.StripeError as exc:
+        # El mensaje de Stripe puede incluir ids o parte de la clave: solo al log.
+        logger.error("Stripe falló al crear el checkout uid=%s: %s", uid, exc, exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="No se pudo iniciar el pago con Stripe. Intente de nuevo.",
         ) from exc
 
 

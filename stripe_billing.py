@@ -18,6 +18,7 @@ import firebase_admin
 import stripe
 from firebase_admin import auth as firebase_auth
 from firebase_admin import credentials, firestore
+from google.auth.exceptions import GoogleAuthError
 
 logger = logging.getLogger("zonguarn.stripe")
 
@@ -496,6 +497,33 @@ def resolve_price_id(*, price_id: str = "", product_id: str = "") -> str:
     )
 
 
+def _verified_product_id(price: Any, *, requested_product_id: str = "") -> str:
+    """Producto al que pertenece `price` según Stripe, validado contra el catálogo.
+
+    Raises:
+        ValueError: el precio no es de un plan de Zonguarn, o no corresponde al
+            `requested_product_id` que pidió el cliente.
+    """
+    product = price.get("product") if isinstance(price, dict) else price.product
+    if isinstance(product, dict):
+        product_id = str(product.get("id") or "")
+    elif isinstance(product, str):
+        product_id = product
+    else:
+        product_id = str(getattr(product, "id", "") or "")
+
+    if product_id not in PLAN_BY_PRODUCT:
+        raise ValueError("El precio no corresponde a ningún plan de Zonguarn.")
+    if requested_product_id and requested_product_id != product_id:
+        logger.warning(
+            "Checkout rechazado: el precio es de %s pero se pidió %s",
+            product_id,
+            requested_product_id,
+        )
+        raise ValueError("El priceId no pertenece al productId indicado.")
+    return product_id
+
+
 def create_checkout_session(
     *,
     uid: str,
@@ -508,6 +536,7 @@ def create_checkout_session(
     configure_stripe()
     resolved = resolve_price_id(price_id=price_id, product_id=product_id)
     price = stripe.Price.retrieve(resolved)
+    verified_product = _verified_product_id(price, requested_product_id=product_id)
     price_type = price.get("type") if isinstance(price, dict) else price.type
     mode = "subscription" if price_type == "recurring" else "payment"
 
@@ -518,7 +547,9 @@ def create_checkout_session(
         "metadata": {
             "firebaseUID": uid,
             "customerEmail": customer_email,
-            "productId": product_id,
+            # El webhook asigna el plan con este campo: siempre el producto que
+            # Stripe asocia al precio cobrado, nunca el que envió el navegador.
+            "productId": verified_product,
         },
         "success_url": success_url,
         "cancel_url": cancel_url,
@@ -576,9 +607,34 @@ def create_billing_portal_session(*, uid: str, return_url: str) -> dict[str, str
     return {"url": str(url)}
 
 
+class FirebaseUnavailable(RuntimeError):
+    """El servidor no puede verificar sesiones: credenciales, proyecto o red."""
+
+
 def verify_firebase_id_token(token: str) -> dict[str, Any]:
-    init_firebase_admin()
-    return firebase_auth.verify_id_token(token)
+    """Verifica el ID token y separa los fallos del servidor de los del usuario.
+
+    Raises:
+        FirebaseUnavailable: Admin SDK sin inicializar, sin credenciales o sin
+            proyecto, o certificados de Google inalcanzables. Corresponde a 503.
+        ValueError: token vacío. Corresponde a 401.
+        firebase_admin.auth.InvalidIdTokenError: token inválido, caducado o de
+            otro proyecto. Corresponde a 401.
+    """
+    if not token:
+        raise ValueError("Token vacío.")
+    try:
+        init_firebase_admin()
+    except Exception as exc:
+        raise FirebaseUnavailable(f"Firebase Admin no inicializado: {exc}") from exc
+    try:
+        return firebase_auth.verify_id_token(token)
+    except firebase_auth.InvalidIdTokenError:
+        raise
+    except (ValueError, GoogleAuthError, firebase_auth.CertificateFetchError) as exc:
+        # Con un token no vacío, el SDK solo lanza ValueError si no conoce el
+        # project ID: es configuración del servidor, no un token inválido.
+        raise FirebaseUnavailable(f"No se pudo verificar el token: {exc}") from exc
 
 
 def _json_safe(value: Any) -> Any:

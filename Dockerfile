@@ -34,4 +34,6 @@ USER zonguarn
 
 EXPOSE 8000
 
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
+# Detras del proxy de Render, la IP del visitante llega en X-Forwarded-For. Sin
+# estos flags el rate limit de /scan contaria a todos como una sola IP.
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips=*"]

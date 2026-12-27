@@ -10,9 +10,10 @@ Inyecta en Firestore, para un `uid` concreto:
    - Escaneo A: 2 critical + 1 high, **sin** `ai_remediation_md` (botón Gemini).
    - Escaneo B: hallazgos **con** `ai_remediation_md` (Markdown directo, sin botón).
 
-El panel muestra el escaneo más reciente de `scans/` al pulsar el dominio
-(A, más nuevo). La carga inicial lee `escaneos/{uid}`: aquí se copia el
-escaneo B para que, al recargar, se vea el Markdown cacheado sin el botón.
+El panel muestra el escaneo más reciente de `scans/` (A, más nuevo), tanto en
+la carga inicial como al pulsar el dominio. `escaneos/{uid}` es el documento
+legado, con una copia del escaneo B: el panel solo lo lee si no hay historial.
+Para ver el Markdown cacheado, borre `scans/seed-scan-a` y recargue.
 
 Uso
 ---
@@ -499,8 +500,8 @@ def _print_report(report: SeedReport, *, dry_run: bool) -> None:
     print(f"{prefix}  escaneo B:    {report.scan_b}  (Markdown cacheado, sin botón)")
     print()
     print(f"{prefix}Cómo verificarlo en dashboard.html:")
-    print(f"{prefix}  1. Recarga el panel: carga inicial = escaneo B (plan renderizado).")
-    print(f"{prefix}  2. Mis dominios → {report.domain}: escaneo A (aparece el botón).")
+    print(f"{prefix}  1. Recarga el panel: carga inicial = escaneo A (aparece el botón).")
+    print(f"{prefix}  2. Borra scans/{report.scan_a} y recarga: escaneo B (plan renderizado).")
     print(f"{prefix}  3. Añadir dominio: el selector de Cliente lista Acme y Clínica Norte.")
 
 
