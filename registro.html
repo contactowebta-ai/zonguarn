@@ -246,7 +246,7 @@
       </div>
 
       <p class="soc-auth-foot">
-        ¿Ya tienes una cuenta? <a href="login.html" class="soc-link">Inicia sesión</a>
+        ¿Ya tienes una cuenta? <a id="auth-switch" href="login.html" class="soc-link">Inicia sesión</a>
       </p>
     </section>
   </div>
@@ -256,6 +256,12 @@
   import { bindAuthUi, signUpWithEmail } from './auth-client.js';
 
   document.querySelectorAll('[data-anim]').forEach((el) => el.classList.add('is-in'));
+
+  const next = new URLSearchParams(window.location.search).get('next');
+  const switchLink = document.getElementById('auth-switch');
+  if (next === 'paquetes.html' && switchLink) {
+    switchLink.href = 'login.html?next=paquetes.html';
+  }
 
   bindAuthUi({
     form: document.getElementById('registro-form'),

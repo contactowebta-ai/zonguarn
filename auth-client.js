@@ -97,6 +97,19 @@ export function mapAuthError(error) {
   return ERROR_MESSAGES[error.code] || "No se pudo completar la operación. Intente de nuevo.";
 }
 
+function postAuthDestination() {
+  try {
+    const search = window.location && typeof window.location.search === "string"
+      ? window.location.search
+      : "";
+    const next = new URLSearchParams(search).get("next");
+    if (next === "paquetes.html") return CHECKOUT;
+  } catch {
+    /* El destino por defecto sigue siendo el panel. */
+  }
+  return DASHBOARD;
+}
+
 export function goToDashboard() {
   window.location.assign(DASHBOARD);
 }
@@ -257,7 +270,7 @@ export function bindAuthUi({ form, googleButton, errorNode, submitButton, onSubm
     try {
       const user = await action();
       if (user) {
-        window.location.href = DASHBOARD;
+        window.location.href = postAuthDestination();
       }
     } catch (error) {
       showError(mapAuthError(error));
@@ -278,7 +291,7 @@ export function bindAuthUi({ form, googleButton, errorNode, submitButton, onSubm
       setBusy(true);
       signInWithGoogle()
         .then((result) => {
-          window.location.href = DASHBOARD;
+          window.location.href = postAuthDestination();
         })
         .catch((error) => {
           console.error(error);

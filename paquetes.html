@@ -202,20 +202,20 @@
           <div class="soc-plan-bar"><p class="soc-eyebrow">Express</p></div>
           <div class="soc-plan-body">
             <h2>Starter</h2>
-            <p class="soc-plan-desc">Para una auditoría rápida y puntual de tu dominio.</p>
+            <p class="soc-plan-desc">PDF ejecutivo + Plan de Acción IA para 1 dominio.</p>
             <div class="soc-price-row">
               <p class="soc-price">$19</p>
               <span class="soc-period">USD</span>
             </div>
             <p class="soc-billing">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg>
-              <span><strong>Pago único.</strong> Sin cargos recurrentes.</span>
+              <span><strong>Pago único.</strong> Sin cargos recurrentes. Garantía de 7 días.</span>
             </p>
             <ul>
-              <li><span class="soc-mono">1</span> dominio con análisis inicial</li>
-              <li>Matriz completa de hallazgos</li>
-              <li>Plan de remediación con IA</li>
-              <li>Reporte ejecutivo en PDF</li>
+              <li><span class="soc-mono">1</span> dominio</li>
+              <li>PDF ejecutivo</li>
+              <li>Plan de Acción IA</li>
+              <li>Cada hallazgo respaldado con evidencia técnica</li>
             </ul>
             <button type="button" data-plan="starter" disabled
               class="soc-btn soc-btn-lg soc-btn-ghost opacity-60 disabled:cursor-not-allowed">
@@ -236,7 +236,7 @@
           </div>
           <div class="soc-plan-body">
             <h2>Business</h2>
-            <p class="soc-plan-desc">Para PyMEs que necesitan vigilar su perímetro de forma continua.</p>
+            <p class="soc-plan-desc">Monitoreo semanal automático, alertas por correo y re-escaneo bajo demanda.</p>
             <div class="soc-price-row">
               <p class="soc-price">$89</p>
               <span class="soc-period">USD/mes</span>
@@ -247,9 +247,9 @@
             </p>
             <ul>
               <li>Todo lo de Starter</li>
-              <li>Monitoreo semanal automático de <span class="soc-mono">1</span> dominio</li>
+              <li>Monitoreo semanal automático</li>
+              <li>Alertas por correo</li>
               <li>Re-escaneo bajo demanda</li>
-              <li>Alertas por correo ante regresiones</li>
             </ul>
             <button type="button" data-plan="business" disabled
               class="soc-btn soc-btn-lg soc-btn-primary opacity-60 disabled:cursor-not-allowed">
@@ -262,7 +262,7 @@
           <div class="soc-plan-bar"><p class="soc-eyebrow">Canal MSP</p></div>
           <div class="soc-plan-body">
             <h2>Agencia</h2>
-            <p class="soc-plan-desc">Para agencias y equipos de TI que gestionan varios clientes.</p>
+            <p class="soc-plan-desc">25 dominios, marca blanca, CRM de clientes y API Keys.</p>
             <div class="soc-price-row">
               <p class="soc-price">$259</p>
               <span class="soc-period">USD/mes</span>
@@ -273,9 +273,14 @@
             </p>
             <ul>
               <li>Todo lo de Business</li>
-              <li>Hasta <span class="soc-mono">25</span> dominios en monitoreo</li>
-              <li>Acceso a API e integraciones</li>
+              <li><span class="soc-mono">25</span> dominios</li>
+              <li>Marca blanca (tu logo en el PDF)</li>
+              <li>CRM de clientes</li>
+              <li>API Keys</li>
             </ul>
+            <p class="soc-plan-desc" style="margin: 0 0 16px;">
+              Ejemplo: cobra $40–$100/mes a 10 clientes y cubre la herramienta desde el primer mes.
+            </p>
             <button type="button" data-plan="agencia" disabled
               class="soc-btn soc-btn-lg soc-btn-dark opacity-60 disabled:cursor-not-allowed">
               Suscribirme
@@ -330,7 +335,7 @@
       setPayButtonsEnabled(true);
       return;
     }
-    window.location.replace('login.html');
+    window.location.replace('login.html?next=paquetes.html');
   });
 
   async function startCheckout(event) {

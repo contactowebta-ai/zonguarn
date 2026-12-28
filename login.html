@@ -236,7 +236,7 @@
       </div>
 
       <p class="soc-auth-foot">
-        ¿No tienes cuenta? <a href="registro.html" class="soc-link">Regístrate aquí</a>
+        ¿No tienes cuenta? <a id="auth-switch" href="registro.html" class="soc-link">Regístrate aquí</a>
       </p>
     </section>
   </div>
@@ -250,6 +250,12 @@
   } from './auth-client.js';
 
   document.querySelectorAll('[data-anim]').forEach((el) => el.classList.add('is-in'));
+
+  const next = new URLSearchParams(window.location.search).get('next');
+  const switchLink = document.getElementById('auth-switch');
+  if (next === 'paquetes.html' && switchLink) {
+    switchLink.href = 'registro.html?next=paquetes.html';
+  }
 
   const googleButton = document.getElementById('google-btn');
 

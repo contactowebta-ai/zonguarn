@@ -165,6 +165,8 @@
   }
   .soc-lead { margin-top: 18px; max-width: 36rem; font-size: 15.5px; line-height: 1.65; color: #475569; text-wrap: pretty; }
   .soc-lead span { font-weight: 600; color: var(--soc-ink); }
+  .soc-agency { margin-top: 10px; max-width: 36rem; font-size: 13.5px; line-height: 1.55; color: #64748b; }
+  .soc-sample-pdf { font-weight: 600; color: var(--soc-ink); text-decoration: underline; text-underline-offset: 2px; text-transform: none; letter-spacing: 0; }
 
   #scan-form { margin-top: 28px; overflow: hidden; box-shadow: 0 1px 2px rgba(15, 23, 42, .05), 0 12px 32px -20px rgba(15, 23, 42, .25); }
   .soc-console-bar {
@@ -432,10 +434,11 @@
           </h1>
 
           <p data-anim style="--d:150ms" class="soc-lead">
-            El 43% de los ciberataques apunta a pequeñas empresas, y la puerta de entrada
-            casi siempre es algo que quedó expuesto sin que nadie se diera cuenta: un
-            certificado vencido, un puerto de base de datos abierto, un subdominio olvidado.
-            <span>Descúbralo antes que ellos.</span>
+            Escribe tu dominio y ve en menos de un minuto qué tienes expuesto en internet.
+            Gratis, 100% pasivo y sin instalar nada.
+          </p>
+          <p data-anim style="--d:180ms" class="soc-agency">
+            ¿Atiendes clientes? Entrégales este reporte con tu logo.
           </p>
 
           <!-- Barra de auditoría -->
@@ -499,7 +502,10 @@
             <code>HDR_CSP_MISSING</code>
             <p>El sitio no define una Content-Security-Policy</p>
           </div>
-          <figcaption class="soc-sample-foot">Vista ilustrativa · datos de muestra</figcaption>
+          <figcaption class="soc-sample-foot">
+            Vista ilustrativa · datos de muestra
+            · <a class="soc-sample-pdf" href="/static/ejemplo-reporte.pdf" target="_blank" rel="noopener">Ver ejemplo de reporte PDF</a>
+          </figcaption>
         </figure>
       </div>
     </div>
@@ -587,7 +593,7 @@
 
         <div class="soc-card soc-feature">
           <span class="soc-index">02</span>
-          <h3>Cero falsos positivos por diseño</h3>
+          <h3>Cada hallazgo respaldado con evidencia técnica</h3>
           <p class="soc-copy">
             Cuando algo no se puede medir, el reporte lo declara <em>no
             evaluable</em> en lugar de inventar un veredicto. Un score en blanco es una
@@ -670,8 +676,20 @@
           </summary>
           <p>
             El análisis determinista se ejecuta en tiempo real. En menos de 60 segundos
-            obtendrá la matriz de hallazgos en pantalla y su reporte en formato PDF
-            estará listo para descargar.
+            obtendrá la matriz de hallazgos en pantalla. El PDF ejecutivo y el Plan de
+            Acción IA forman parte del reporte de pago.
+          </p>
+        </details>
+
+        <details class="faq-item">
+          <summary>
+            <span>¿Qué incluye el reporte de pago?</span>
+            <span class="faq-plus" aria-hidden="true"></span>
+          </summary>
+          <p>
+            El escaneo gratuito muestra el Security Score y un adelanto de los hallazgos.
+            El reporte de pago incluye el PDF ejecutivo y el Plan de Acción IA para su
+            dominio, con la evidencia técnica de cada hallazgo.
           </p>
         </details>
       </div>
@@ -868,12 +886,15 @@
             <li>Plan de remediación redactado por IA</li>
           </ul>
 
-          <a id="unlock-btn" href="precios" class="soc-btn soc-btn-primary">
+          <a id="unlock-btn" href="registro.html?next=paquetes.html" class="soc-btn soc-btn-primary">
             Desbloquear el reporte y la guía de remediación IA
           </a>
 
           <p id="unlock-note" role="status">
             Pago único · Entrega en PDF · Sin suscripción
+          </p>
+          <p class="soc-lock-guarantee" style="margin-top:8px;text-align:center;font-size:12px;color:#94a3b8">
+            Garantía de 7 días en Starter
           </p>
         </div>
       </aside>
@@ -1580,6 +1601,17 @@
   setVisible(views.landing, true);
   playEntrance(views.landing);
 })();
+</script>
+<script type="module">
+  import { watchAuth } from './auth-client.js';
+
+  const unlockBtn = document.getElementById('unlock-btn');
+  const CHECKOUT = 'paquetes.html';
+  const SIGNUP = 'registro.html?next=paquetes.html';
+
+  watchAuth((user) => {
+    if (unlockBtn) unlockBtn.setAttribute('href', user ? CHECKOUT : SIGNUP);
+  });
 </script>
 </body>
 </html>
