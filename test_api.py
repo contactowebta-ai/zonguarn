@@ -568,6 +568,43 @@ class TestTranslateEndpoint(_ApiTestCase):
         translator.assert_awaited_once()
         self.scan_store_mock.assert_called_once_with("uid-active", "ejemplo.com")
 
+    def test_excluye_info_y_no_concluyentes_incluso_en_cache(self):
+        stored = _stored_scan("HDR_HSTS_MISSING", "SUB_NONE_FOUND", "HDR_SCAN_INCONCLUSIVE")
+        stored["findings"][1]["severity"] = "info"
+        stored["findings"][2]["severity"] = "medium"
+        self.scan_store_mock.return_value = stored
+        parsed = main._stored_scan_to_payload("ejemplo.com", stored)
+        _, cache_keys = main._translation_cache_keys(parsed)
+        main._translation_cache_set(cache_keys["SUB_NONE_FOUND"], {
+            "finding_code": "SUB_NONE_FOUND",
+            "titulo_amigable": "Falso riesgo",
+            "impacto_negocio": "Impacto.",
+            "plan_de_accion": ["Paso."],
+            "severity": "info",
+        })
+        translator = mock.AsyncMock(return_value=_translation_result("HDR_HSTS_MISSING"))
+
+        with mock.patch.object(main, "translate_findings_to_business_async", translator):
+            response = self.client.post(TRANSLATE_URL, json={"domain": "ejemplo.com"})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([item["finding_code"] for item in response.json()], ["HDR_HSTS_MISSING"])
+        report = translator.await_args.args[0]
+        self.assertEqual([finding.code for _, finding in report.findings], ["HDR_HSTS_MISSING"])
+
+    def test_solo_info_no_invoca_el_llm(self):
+        stored = _stored_scan("SUB_SCAN_INCONCLUSIVE")
+        stored["findings"][0]["severity"] = "info"
+        self.scan_store_mock.return_value = stored
+        translator = mock.AsyncMock()
+
+        with mock.patch.object(main, "translate_findings_to_business_async", translator):
+            response = self.client.post(TRANSLATE_URL, json={"domain": "ejemplo.com"})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), [])
+        translator.assert_not_awaited()
+
     def test_segunda_peticion_igual_es_hit_y_no_invoca_el_llm(self):
         translator = mock.AsyncMock(
             return_value=_translation_result("HDR_HSTS_MISSING")
@@ -1268,6 +1305,50 @@ class TestReportPdf(unittest.TestCase):
             translated_payload.findings[0].finding_code,
             "SSL_CERT_EXPIRED",
         )
+
+    def test_el_pdf_no_traduce_info_y_recibe_el_estado_de_modulos(self):
+        main.TRANSLATION_CACHE.clear()
+        self.addCleanup(main.TRANSLATION_CACHE.clear)
+        stored = _stored_scan("HDR_HSTS_MISSING", "SUB_NONE_FOUND", domain="empresa.com")
+        stored["findings"][1].update({"severity": "info", "module": "subdomains"})
+        stored["module_status"] = {"subdomains": {"status": "completed", "is_conclusive": True}}
+        captured = {}
+
+        def fake_pdf(report_data, translations_data, output_path):
+            captured["report"] = report_data
+            captured["translations"] = translations_data
+            with open(output_path, "wb") as output:
+                output.write(b"%PDF-1.7 test")
+            return output_path
+
+        translator = mock.AsyncMock(return_value=_translation_result("HDR_HSTS_MISSING"))
+        with mock.patch.object(
+            main, "verify_firebase_id_token", return_value={"uid": "uid-1"}
+        ), mock.patch.object(
+            main, "get_user_profile", return_value=self.STARTER_PAGADO
+        ), mock.patch.object(
+            main, "get_domain_status", return_value=_domain_status("empresa.com", plan="starter")
+        ), mock.patch.object(
+            main, "get_latest_scan", return_value=stored
+        ), mock.patch.object(
+            main, "translate_findings_to_business_async", translator
+        ), mock.patch.object(main, "generate_executive_pdf", side_effect=fake_pdf):
+            with TestClient(main.app) as client:
+                respuesta = client.post(
+                    REPORT_PDF_URL,
+                    headers={"Authorization": "Bearer firebase-token"},
+                    json={"domain": "empresa.com"},
+                )
+
+        self.assertEqual(respuesta.status_code, 200)
+        report = translator.await_args.args[0]
+        self.assertEqual([finding.code for _, finding in report.findings], ["HDR_HSTS_MISSING"])
+        self.assertEqual(
+            [item["finding_code"] for item in captured["translations"]], ["HDR_HSTS_MISSING"]
+        )
+        # El generador conserva el INFO para la nota de cobertura.
+        self.assertIn("SUB_NONE_FOUND", [i["finding_code"] for i in captured["report"]["findings"]])
+        self.assertEqual(captured["report"]["module_status"], stored["module_status"])
 
     def test_ignora_hallazgos_del_cliente_en_el_pdf(self):
         stored = _stored_scan("HDR_HSTS_MISSING", domain="empresa.com")

@@ -25,6 +25,8 @@ from typing import Any
 import httpx
 from jinja2 import Environment, FileSystemLoader, StrictUndefined, select_autoescape
 
+from ai_translator import is_actionable_finding
+
 __all__ = [
     "REMOTE_FETCH_TIMEOUT_SECONDS",
     "FetchedResource",
@@ -267,11 +269,97 @@ def _format_scanned_at(value: Any) -> str:
 
 def _coverage_copy(coverage: Any) -> dict[str, Any]:
     data = coverage if isinstance(coverage, dict) else {}
+    total = data.get("modules_total") or 0
+    conclusive = data.get("modules_conclusive") or 0
+    try:
+        # Misma regla que `orchestrator.coverage_status`, tambien para
+        # escaneos guardados antes de que existiera `coverage.status`.
+        insufficient = int(total) > 0 and int(conclusive) * 2 <= int(total)
+    except (TypeError, ValueError):
+        insufficient = False
     return {
-        "modules_total": data.get("modules_total") or 0,
-        "modules_conclusive": data.get("modules_conclusive") or 0,
+        "modules_total": total,
+        "modules_conclusive": conclusive,
         "is_complete": bool(data.get("is_complete")),
+        "insufficient": insufficient,
     }
+
+
+_MODULE_LABELS = {
+    "ssl_tls": "Certificado SSL/TLS",
+    "security_headers": "Headers de seguridad",
+    "exposed_ports": "Puertos expuestos",
+    "subdomains": "Subdominios",
+}
+
+
+def _finding_code(item: dict[str, Any]) -> str:
+    return str(item.get("finding_code") or item.get("code") or "").strip()
+
+
+def _module_label(name: Any) -> str:
+    key = str(name or "").strip()
+    return _MODULE_LABELS.get(key, key or "General")
+
+
+def _split_findings(
+    report_data: dict[str, Any], translations_data: list[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
+    """Separa prioridades de accion y notas de contexto.
+
+    La severidad del motor (`report_data['findings']`) manda sobre la que traiga
+    la traduccion. Las notas usan el titulo tecnico: no pasan por la IA.
+    """
+    raw = report_data.get("findings")
+    stored = [item for item in raw if isinstance(item, dict)] if isinstance(raw, list) else []
+
+    actionable_codes: set[str] = set()
+    context_codes: set[str] = set()
+    notes: list[dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+
+    def add_note(module: Any, text: Any) -> None:
+        entry = (_module_label(module), str(text or "").strip())
+        if entry[1] and entry not in seen:
+            seen.add(entry)
+            notes.append({"module": entry[0], "text": entry[1]})
+
+    for item in stored:
+        code = _finding_code(item)
+        if is_actionable_finding(code, item.get("severity")):
+            actionable_codes.add(code)
+        else:
+            context_codes.add(code)
+            add_note(item.get("module"), item.get("title") or code)
+
+    priorities: list[dict[str, Any]] = []
+    for item in translations_data:
+        if not isinstance(item, dict):
+            priorities.append(item)
+            continue
+        code = _finding_code(item)
+        context_only = code in context_codes and code not in actionable_codes
+        if context_only or not is_actionable_finding(code, item.get("severity")):
+            if not context_only:
+                modules = item.get("modules") or [None]
+                add_note(modules[0], item.get("titulo_tecnico") or code)
+            continue
+        priorities.append(item)
+    return priorities, notes
+
+
+def _module_states(report_data: dict[str, Any]) -> list[dict[str, str]]:
+    modules = report_data.get("module_status") or report_data.get("modules")
+    if not isinstance(modules, dict):
+        return []
+    return [
+        {
+            "module": _module_label(name),
+            "state": "medido" if outcome.get("is_conclusive") else "no concluyente",
+        }
+        for name, outcome in modules.items()
+        if isinstance(outcome, dict)
+    ]
 
 
 def _findings_summary(summary: Any) -> dict[str, int]:
@@ -319,15 +407,21 @@ def render_executive_html(
         raise ValueError("report_data debe contener un dominio no vacio.")
 
     score = _validated_score(report_data.get("security_score"))
+    coverage = _coverage_copy(report_data.get("coverage"))
+    if coverage["insufficient"]:
+        score = None
+    priorities, context_notes = _split_findings(report_data, translations_data)
     brand_name = str(report_data.get("brand_name") or "").strip() or _DEFAULT_BRAND
     template = _template_environment().get_template(TEMPLATE_NAME)
     return template.render(
         domain=domain.strip(),
         score=score,
-        color_semaforo=_score_color(score),
-        hallazgos_traducidos=translations_data,
+        color_semaforo=_SCORE_AMBER if coverage["insufficient"] else _score_color(score),
+        hallazgos_traducidos=priorities,
+        context_notes=context_notes,
+        module_states=_module_states(report_data),
         scanned_at=_format_scanned_at(report_data.get("scanned_at")),
-        coverage=_coverage_copy(report_data.get("coverage")),
+        coverage=coverage,
         findings_summary=_findings_summary(report_data.get("findings_summary")),
         brand_name=brand_name,
         brand_logo_url=_safe_brand_logo(report_data.get("brand_logo_url")),

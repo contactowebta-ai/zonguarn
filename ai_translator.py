@@ -77,6 +77,7 @@ __all__ = [
     "TranslationStatus",
     "TranslatedFinding",
     "TranslationResult",
+    "is_actionable_finding",
     "translate_findings_to_business",
     "translate_findings_to_business_async",
 ]
@@ -192,7 +193,8 @@ class TranslationConfig:
 
     min_severity: Severity | None = None
     """Si se indica, solo se traducen los hallazgos de esa severidad o superior.
-    `None` traduce todo, incluido el mapa de superficie."""
+    `None` traduce todos los accionables. Los hallazgos INFO y los no
+    concluyentes nunca se traducen (ver `is_actionable_finding`)."""
 
     fallback_on_failure: bool = True
     """Si el LLM falla, emitir la traduccion de respaldo derivada de los datos
@@ -214,6 +216,24 @@ _SEVERITY_ORDER: tuple[Severity, ...] = (
     Severity.INFO,
 )
 _SEVERITY_RANK = {severity: i for i, severity in enumerate(_SEVERITY_ORDER)}
+
+_INCONCLUSIVE_SUFFIXES = ("_SCAN_INCONCLUSIVE", "_SCAN_INCOMPLETE")
+_INCONCLUSIVE_CODES = frozenset({"PORT_HOST_UNRESPONSIVE"})
+
+
+def is_actionable_finding(code: Any, severity: Any) -> bool:
+    """True si el hallazgo es un defecto confirmado que merece plan de accion.
+
+    INFO describe contexto (inventario, servicio web detectado) y los codigos no
+    concluyentes describen un fallo de medicion, aunque alguno tenga severidad
+    MEDIUM. Traducirlos a "impacto para el negocio" inventaria riesgos: el PDF
+    los muestra solo en la nota de cobertura y estado de modulos.
+    """
+    text = str(code_value(code) if code is not None else "").strip().upper()
+    if text in _INCONCLUSIVE_CODES or text.endswith(_INCONCLUSIVE_SUFFIXES):
+        return False
+    level = str(getattr(severity, "value", severity) or "").strip().lower()
+    return level != Severity.INFO.value
 
 
 # ---------------------------------------------------------------------------
@@ -396,6 +416,8 @@ def _group_findings(
     grupos: dict[str, _FindingGroup] = {}
 
     for module, finding in findings:
+        if not is_actionable_finding(finding.code, finding.severity):
+            continue
         if config.min_severity is not None and (
             _SEVERITY_RANK[finding.severity] > _SEVERITY_RANK[config.min_severity]
         ):

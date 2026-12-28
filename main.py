@@ -24,8 +24,8 @@ Semantica importante para el consumidor
 Un **HTTP 200 no significa que todo se pudo medir**. El motor nunca aborta: si un
 modulo falla, el reporte llega con ese modulo marcado como no concluyente y el
 bloque `coverage` lo declara. Antes de interpretar el `security_score` hay que
-mirar `coverage.is_complete` y `score_available`; un score `null` significa "no
-evaluable", no "seguro".
+mirar `coverage.status` y `score_available`; un score `null` significa "no
+evaluable" o "analisis incompleto" (cobertura <= 50%), no "seguro".
 
 Levantar el servidor
 --------------------
@@ -72,7 +72,11 @@ from account_settings import (
     save_branding,
     validate_brand_logo_url,
 )
-from ai_translator import TranslationSource, translate_findings_to_business_async
+from ai_translator import (
+    TranslationSource,
+    is_actionable_finding,
+    translate_findings_to_business_async,
+)
 from api import ai_remediation, crm_clients, stripe_webhooks
 from core_types import Finding, Severity, normalize_domain
 from domain_registry import (
@@ -538,8 +542,9 @@ app = FastAPI(
         "Score consolidado.\n\n"
         "**Un HTTP 200 no significa que todo se pudo medir.** El motor nunca "
         "aborta: si un modulo falla, el reporte lo marca como no concluyente. "
-        "Revise `coverage.is_complete` y `score_available` antes de interpretar "
-        "`security_score`; un score `null` significa *no evaluable*, no *seguro*."
+        "Revise `coverage.status` y `score_available` antes de interpretar "
+        "`security_score`; un score `null` significa *no evaluable* o *analisis "
+        "incompleto* (cobertura <= 50%), no *seguro*."
     ),
 )
 
@@ -924,7 +929,12 @@ _SCAN_EXAMPLE: dict[str, Any] = {
     "security_score": 55,
     "score_available": True,
     "max_severity": "critical",
-    "coverage": {"modules_total": 4, "modules_conclusive": 4, "is_complete": True},
+    "coverage": {
+        "modules_total": 4,
+        "modules_conclusive": 4,
+        "is_complete": True,
+        "status": "complete",
+    },
     "modules": {
         "ssl_tls": {
             "status": "completed",
@@ -1546,7 +1556,20 @@ def _translation_report(
 async def _translate_payload(
     request: Request, payload: TranslateRequest | PdfReportRequest
 ) -> list[dict[str, Any]]:
-    """Traduce con la misma lista blanca para API y PDF."""
+    """Traduce con la misma lista blanca para API y PDF.
+
+    INFO y codigos no concluyentes se descartan antes de mirar la cache, para
+    que una traduccion previa tampoco los devuelva como riesgos.
+    """
+    payload = payload.model_copy(
+        update={
+            "findings": [
+                item
+                for item in payload.findings
+                if is_actionable_finding(item.finding_code, item.severity)
+            ]
+        }
+    )
     ordered_codes, cache_keys = _translation_cache_keys(payload)
     if not ordered_codes:
         return []
@@ -1753,6 +1776,7 @@ async def report_pdf(request: Request, payload: PdfReportRequest) -> Response:
         "scan_id": source.scan_id or stored.get("scan_id"),
         "scanned_at": stored.get("scanned_at"),
         "coverage": stored.get("coverage") or {},
+        "module_status": stored.get("module_status") or stored.get("modules") or {},
         "findings_summary": stored.get("findings_summary") or {},
         "findings": [item.model_dump(by_alias=False) for item in source.findings],
         "brand_name": brand["brand_name"],

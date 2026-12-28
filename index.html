@@ -572,6 +572,10 @@
              concluyente hay que decirlo, o el score se leeria como "seguro". -->
         <p id="coverage-note" hidden
            class="mt-5 max-w-xl rounded-2xl border-l-2 border-amber-400 bg-amber-50/60 py-3.5 pl-5 pr-4 text-[14px] leading-relaxed text-muted"></p>
+        <button id="coverage-retry" type="button" hidden
+          class="mt-4 rounded-2xl bg-ink px-6 py-3 text-[14px] font-semibold tracking-[-0.01em] text-paper outline-none transition hover:bg-ink/88 focus-visible:ring-4 focus-visible:ring-ink/25 active:scale-[0.99]">
+          Reintentar análisis
+        </button>
 
         <dl class="mt-10 grid grid-cols-3 gap-3 sm:max-w-md">
           <div class="rounded-2xl bg-canvas px-5 py-5">
@@ -722,6 +726,7 @@
   const headline   = document.getElementById('result-headline');
   const summary    = document.getElementById('result-summary');
   const coverage   = document.getElementById('coverage-note');
+  const coverageRetry = document.getElementById('coverage-retry');
   const riskLabel  = document.getElementById('risk-label');
   const riskDot    = document.getElementById('risk-dot');
   const riskText   = document.getElementById('risk-text');
@@ -964,7 +969,20 @@
       // Ya aquí y no solo en #unlock-btn: el visitante también llega al panel
       // por "Iniciar sesión" o "Crear cuenta". Un dominio no evaluable no se
       // guarda: al adoptarlo ocuparía el cupo de la cuenta sin aportar nada.
-      if (report.score_available) stashPendingScan();
+      // Un análisis incompleto con algún módulo medido sí se guarda: al
+      // adoptarlo, el servidor vuelve a medir el dominio.
+      const measured = Number((report.coverage || {}).modules_conclusive) || 0;
+      if (report.score_available || measured > 0) {
+        stashPendingScan();
+      } else {
+        // Un reintento sin medición no debe dejar vivo el resultado anterior.
+        try {
+          const previous = JSON.parse(sessionStorage.getItem(PENDING_SCAN_KEY) || 'null');
+          if (previous && previous.domain === (report.domain || domain)) {
+            sessionStorage.removeItem(PENDING_SCAN_KEY);
+          }
+        } catch (_) { /* sin storage */ }
+      }
     } catch (failure) {
       clearTimers();
       handleFailure(failure, domain);
@@ -1020,7 +1038,16 @@
     warning:  { stroke: '#d97706', text: 'text-amber-600',   dot: 'bg-amber-500',   label: 'Riesgo moderado' },
     ok:       { stroke: '#059669', text: 'text-emerald-600', dot: 'bg-emerald-500', label: 'Riesgo bajo' },
     unknown:  { stroke: '#a1a1aa', text: 'text-muted',       dot: 'bg-faint',       label: 'No evaluable' },
+    incomplete: { stroke: '#d97706', text: 'text-amber-600', dot: 'bg-amber-500',   label: 'Análisis incompleto' },
   };
+
+  /* Misma regla que `coverage_status` en orchestrator.py. Se calcula aquí
+     también para cubrir reportes guardados antes de que existiera `status`. */
+  function isIncompleteCoverage(cover) {
+    const total = Number(cover.modules_total) || 0;
+    const measured = Number(cover.modules_conclusive) || 0;
+    return total > 0 && measured * 2 <= total;
+  }
 
   function toneFor(score) {
     if (score === null) return TONES.unknown;
@@ -1078,13 +1105,14 @@
 
   function renderResults(report, fallbackDomain) {
     lastReport = report;
-    const score = report.score_available ? report.security_score : null;
-    const tone = toneFor(score);
+    const cover = report.coverage || {};
+    const insufficient = isIncompleteCoverage(cover);
+    const score = report.score_available && !insufficient ? report.security_score : null;
+    const tone = insufficient ? TONES.incomplete : toneFor(score);
     const counts = Object.assign(
       { critical: 0, high: 0, medium: 0, low: 0, info: 0, total: 0 },
       report.findings_summary || {}
     );
-    const cover = report.coverage || {};
 
     resultHost.textContent = report.domain || fallbackDomain;
 
@@ -1094,12 +1122,18 @@
       `text-[10px] uppercase tracking-[0.16em] ${tone.text}`;
     riskDot.className = `h-1.5 w-1.5 shrink-0 rounded-full ${tone.dot}`;
 
-    headline.textContent = headlineFor(score, counts);
+    headline.textContent = insufficient
+      ? 'No pudimos completar el análisis'
+      : headlineFor(score, counts);
 
     // El resumen se reconstruye entero para poder resaltar el dominio sin
     // interpolar HTML con datos del servidor.
     summary.textContent = '';
-    if (score === null) {
+    if (insufficient && Number(cover.modules_conclusive) > 0) {
+      summary.append('No hay información suficiente para calificar ');
+      summary.appendChild(strong(report.domain || fallbackDomain));
+      summary.append('. Un score en blanco significa no evaluable, nunca seguro.');
+    } else if (score === null) {
       summary.append('Ningún módulo pudo evaluar ');
       summary.appendChild(strong(report.domain || fallbackDomain));
       summary.append(
@@ -1125,7 +1159,15 @@
 
     const incomplete = cover.modules_total && !cover.is_complete;
     coverage.hidden = !incomplete;
-    if (incomplete) {
+    coverageRetry.hidden = !insufficient;
+    if (insufficient) {
+      const measured = Number(cover.modules_conclusive) || 0;
+      coverage.textContent = measured
+        ? `Solo ${measured} de ${cover.modules_total} módulos pudieron medir este dominio. ` +
+          'Reintente el análisis en unos momentos.'
+        : `Ninguno de los ${cover.modules_total} módulos pudo medir este dominio. ` +
+          'Reintente el análisis en unos momentos.';
+    } else if (incomplete) {
       const failed = cover.modules_total - cover.modules_conclusive;
       coverage.textContent =
         `${failed} de ${cover.modules_total} módulos no pudieron completar su ` +
@@ -1179,9 +1221,11 @@
     ring.style.stroke = tone.stroke;
     ring.style.strokeDasharray = String(RING_LENGTH);
     scoreTitle.textContent =
-      score === null
-        ? 'Security Score no disponible: el dominio no se pudo evaluar.'
-        : `Security Score: ${score} de 100. ${tone.label}.`;
+      tone === TONES.incomplete
+        ? 'Security Score no disponible: análisis incompleto.'
+        : score === null
+          ? 'Security Score no disponible: el dominio no se pudo evaluar.'
+          : `Security Score: ${score} de 100. ${tone.label}.`;
 
     /* El tamano va dentro de la misma asignacion de className en lugar de
        anadirse aparte: dos utilidades de font-size activas a la vez se
@@ -1253,10 +1297,12 @@
   document.getElementById('unlock-btn').addEventListener('click', stashPendingScan);
   document.getElementById('error-back').addEventListener('click', showLanding);
 
-  document.getElementById('error-retry').addEventListener('click', () => {
+  function retryScan() {
     if (lastDomain) runScan(lastDomain);
     else showLanding();
-  });
+  }
+  document.getElementById('error-retry').addEventListener('click', retryScan);
+  coverageRetry.addEventListener('click', retryScan);
 
   /* Los enlaces del encabezado y el CTA final apuntan a secciones que viven
      dentro de la vista de inicio: si el visitante esta en resultados hay que

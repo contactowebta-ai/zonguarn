@@ -181,6 +181,10 @@ function dashboardState() {
     connection: shown("connection-note") ? byId("connection-note-text").textContent : "",
     badge: byId("plan-badge").textContent,
     score: byId("stat-score").textContent,
+    scoreClass: byId("stat-score").className,
+    criticalClass: byId("stat-critical").className,
+    coverage: shown("coverage-note") ? byId("coverage-note-text").textContent : "",
+    coverageRetryVisible: shown("coverage-note") && shown("coverage-retry"),
     appVisible: shown("app"),
     resultsVisible: shown("scan-results"),
     emptyVisible: shown("scan-empty"),
@@ -220,6 +224,10 @@ async function runDashboard() {
     byId("scan-form").dispatch("submit");
     await settle();
   }
+  if (scenario.retryCoverage) {
+    byId("coverage-retry").dispatch("click");
+    await settle();
+  }
   if (scenario.openTab) {
     byId(scenario.openTab).dispatch("click");
     await settle();
@@ -232,17 +240,40 @@ async function runDashboard() {
   return { ...dashboardState(), first, notices, url: href };
 }
 
-async function runLanding() {
-  globalThis.location = { protocol: "https:" };
-  await import("./landing-script.js");
-  byId("domain").value = "empresa.com";
-  byId("scan-form").dispatch("submit");
+async function waitLandingScan() {
   await settle();
   // Un escaneo correcto respeta la pantalla de carga mínima (~1,4 s).
   for (let i = 0; i < 60 && !byId("view-loading").hidden; i += 1) {
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
+}
+
+function landingCoverage() {
   return {
+    risk: byId("risk-text").textContent,
+    riskClass: byId("risk-label").className,
+    score: byId("score-value").textContent,
+    scoreClass: byId("score-value").className,
+    headline: byId("result-headline").textContent,
+    coverage: byId("coverage-note").hidden ? "" : byId("coverage-note").textContent,
+    coverageRetryVisible: !byId("coverage-retry").hidden,
+  };
+}
+
+async function runLanding() {
+  globalThis.location = { protocol: "https:" };
+  await import("./landing-script.js");
+  byId("domain").value = "empresa.com";
+  byId("scan-form").dispatch("submit");
+  await waitLandingScan();
+  const first = landingCoverage();
+  if (scenario.retryCoverage) {
+    byId("coverage-retry").dispatch("click");
+    await waitLandingScan();
+  }
+  return {
+    ...landingCoverage(),
+    first,
     resultsVisible: !byId("view-results").hidden,
     pending: JSON.parse(sessionStorage.getItem(PENDING_SCAN_KEY)),
     errorVisible: !byId("view-error").hidden,

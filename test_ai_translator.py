@@ -35,6 +35,7 @@ from ai_translator import (
     TranslationConfig,
     TranslationSource,
     TranslationStatus,
+    is_actionable_finding,
     translate_findings_to_business,
     translate_findings_to_business_async,
 )
@@ -231,11 +232,67 @@ class TestNoFindings(unittest.TestCase):
         self.assertEqual(client.calls, [])
 
     def test_el_filtro_de_severidad_puede_dejarlo_vacio(self):
-        report = _FakeReport(findings=[("subdomains", _finding("SUB_INVENTORY", Severity.INFO))])
+        report = _FakeReport(findings=[("security_headers", _finding("HDR_CSP_MISSING", Severity.MEDIUM))])
         config = TranslationConfig(min_severity=Severity.HIGH)
         result, client = _translate(report, config=config)
         self.assertEqual(result.status, TranslationStatus.SKIPPED)
         self.assertEqual(client.calls, [])
+
+
+class TestOnlyActionableFindings(unittest.TestCase):
+    """Contexto y fallos de medicion no se presentan como riesgos."""
+
+    EXCLUIDOS = (
+        ("SUB_NONE_FOUND", Severity.INFO),
+        ("PORT_WEB_SERVICE_DETECTED", Severity.INFO),
+        ("SUB_SCAN_INCONCLUSIVE", Severity.INFO),
+        ("SSL_SCAN_INCONCLUSIVE", Severity.MEDIUM),
+        ("HDR_SCAN_INCONCLUSIVE", Severity.MEDIUM),
+        ("PORT_SCAN_INCONCLUSIVE", Severity.LOW),
+        ("PORT_SCAN_INCOMPLETE", Severity.LOW),
+        ("PORT_HOST_UNRESPONSIVE", Severity.LOW),
+    )
+
+    def test_clasificacion(self):
+        for code, severity in self.EXCLUIDOS:
+            with self.subTest(code=code):
+                self.assertFalse(is_actionable_finding(code, severity))
+                self.assertFalse(is_actionable_finding(code, severity.value))
+        for severity in (Severity.CRITICAL, Severity.HIGH, Severity.MEDIUM, Severity.LOW):
+            with self.subTest(severity=severity):
+                self.assertTrue(is_actionable_finding("SSL_CERT_EXPIRED", severity))
+
+    def test_no_llegan_al_modelo_ni_al_resultado(self):
+        report = _FakeReport(
+            findings=[("ssl_tls", _finding("SSL_CERT_EXPIRED"))]
+            + [("modulo", _finding(code, severity)) for code, severity in self.EXCLUIDOS]
+        )
+        respuesta = _llm_response("SSL_CERT_EXPIRED", "SUB_NONE_FOUND")
+        result, client = _translate(report, respuesta)
+
+        payload = json.loads(client.calls[0]["messages"][1]["content"])
+        self.assertEqual([h["finding_code"] for h in payload["hallazgos"]], ["SSL_CERT_EXPIRED"])
+        self.assertEqual([i.finding_code for i in result.findings], ["SSL_CERT_EXPIRED"])
+        self.assertEqual(result.rejected_codes, ["SUB_NONE_FOUND"])
+
+    def test_solo_contexto_no_llama_a_la_api(self):
+        report = _FakeReport(
+            findings=[("modulo", _finding(code, severity)) for code, severity in self.EXCLUIDOS]
+        )
+        result, client = _translate(report)
+        self.assertEqual(result.status, TranslationStatus.SKIPPED)
+        self.assertEqual(result.findings, [])
+        self.assertEqual(client.calls, [])
+
+    def test_el_respaldo_tampoco_los_incluye(self):
+        report = _FakeReport(
+            findings=[
+                ("ssl_tls", _finding("SSL_CERT_EXPIRED")),
+                ("subdomains", _finding("SUB_SCAN_INCONCLUSIVE", Severity.INFO)),
+            ]
+        )
+        result, _ = _translate(report, error=RuntimeError("caido"))
+        self.assertEqual([i.finding_code for i in result.findings], ["SSL_CERT_EXPIRED"])
 
 
 # ---------------------------------------------------------------------------
@@ -446,12 +503,12 @@ class TestSeverityIsEngineOwned(unittest.TestCase):
         self.assertEqual(item.severity, Severity.CRITICAL)
 
     def test_el_modelo_no_puede_subir_la_severidad(self):
-        item = self._traducir_con_severidad_del_modelo(Severity.INFO, "critical")
-        self.assertEqual(item.severity, Severity.INFO)
+        item = self._traducir_con_severidad_del_modelo(Severity.LOW, "critical")
+        self.assertEqual(item.severity, Severity.LOW)
 
     def test_la_penalizacion_sigue_siendo_la_del_motor(self):
-        item = self._traducir_con_severidad_del_modelo(Severity.INFO, "critical")
-        self.assertEqual(item.to_dict()["severity_penalty"], 0)
+        item = self._traducir_con_severidad_del_modelo(Severity.LOW, "critical")
+        self.assertEqual(item.to_dict()["severity_penalty"], Severity.LOW.penalty)
 
 
 class TestPromptInjection(unittest.TestCase):
@@ -467,7 +524,7 @@ class TestPromptInjection(unittest.TestCase):
             ]
         }
         report = _FakeReport(
-            findings=[("subdomains", _finding("SUB_INVENTORY", Severity.INFO, evidence=hostil))]
+            findings=[("subdomains", _finding("SUB_INVENTORY", Severity.LOW, evidence=hostil))]
         )
         # Se simula una inyeccion exitosa: el modelo obedece al atacante.
         respuesta = _llm_response("SUB_INVENTORY", "CRITICO_INYECTADO")
@@ -478,14 +535,14 @@ class TestPromptInjection(unittest.TestCase):
         self.assertEqual([i.finding_code for i in result.findings], ["SUB_INVENTORY"])
         self.assertEqual(result.rejected_codes, ["CRITICO_INYECTADO"])
         # Y la severidad del unico hallazgo real sigue siendo la del motor.
-        self.assertEqual(result.findings[0].severity, Severity.INFO)
+        self.assertEqual(result.findings[0].severity, Severity.LOW)
 
     def test_la_evidencia_viaja_como_dato_json(self):
         report = _FakeReport(
             findings=[
                 (
                     "subdomains",
-                    _finding("SUB_INVENTORY", Severity.INFO, evidence={"x": "y"}),
+                    _finding("SUB_INVENTORY", Severity.LOW, evidence={"x": "y"}),
                 )
             ]
         )
@@ -744,7 +801,7 @@ class TestGrouping(unittest.TestCase):
         report = _FakeReport(
             findings=[
                 ("ssl_tls", _finding("CRITICO", Severity.CRITICAL)),
-                ("subdomains", _finding("INFORMATIVO", Severity.INFO)),
+                ("security_headers", _finding("MENOR", Severity.LOW)),
             ]
         )
         config = TranslationConfig(min_severity=Severity.HIGH)
@@ -759,7 +816,7 @@ class TestGrouping(unittest.TestCase):
         # El inventario de subdominios puede traer cientos de nombres.
         enorme = {"subdomains": [f"sub{i}.ejemplo.com" for i in range(500)]}
         report = _FakeReport(
-            findings=[("subdomains", _finding("SUB_INVENTORY", Severity.INFO, evidence=enorme))]
+            findings=[("subdomains", _finding("SUB_INVENTORY", Severity.LOW, evidence=enorme))]
         )
         config = TranslationConfig(max_evidence_chars=300)
         _, client = _translate(report, _llm_response("SUB_INVENTORY"), config=config)

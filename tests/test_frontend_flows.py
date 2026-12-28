@@ -586,6 +586,144 @@ class TestLandingGuardaElEscaneo(_FrontendCase):
         self.assertIsNone(result["pending"])
 
 
+def _covered(measured: int, score: int | None = 90, scan_id: str | None = None) -> dict:
+    scan = _scan(scan_id, 0)
+    scan["security_score"] = score
+    scan["score_available"] = score is not None
+    scan["coverage"] = {
+        "modules_total": 4,
+        "modules_conclusive": measured,
+        "is_complete": measured == 4,
+    }
+    return scan
+
+
+class TestCoberturaEnLaLanding(_FrontendCase):
+    def _run(self, reply, **scenario) -> dict:
+        return self.run_js(
+            action="landing",
+            elements=self.landing_elements,
+            responses={"POST /api/v1/scan": reply},
+            **scenario,
+        )
+
+    def test_dos_modulos_caidos_es_analisis_incompleto(self):
+        # `score=90` simula un reporte anterior que aún traía el número.
+        for score in (None, 90):
+            with self.subTest(score=score):
+                result = self._run({"status": 200, "body": _covered(2, score)})
+                self.assertEqual(result["risk"], "Análisis incompleto")
+                self.assertEqual(result["score"], "N/D")
+                self.assertIn("text-amber-600", result["riskClass"])
+                self.assertNotIn("emerald", result["scoreClass"])
+                self.assertIn("Solo 2 de 4 módulos pudieron medir este dominio", result["coverage"])
+                self.assertTrue(result["coverageRetryVisible"])
+                self.assertEqual(result["pending"]["domain"], "empresa.com")
+
+    def test_ningun_modulo_medido_permite_reintentar_sin_guardarse(self):
+        result = self._run({"status": 200, "body": _covered(0, None)})
+        self.assertEqual(result["risk"], "Análisis incompleto")
+        self.assertIn("Ninguno de los 4 módulos", result["coverage"])
+        self.assertTrue(result["coverageRetryVisible"])
+        self.assertIsNone(result["pending"])
+
+    def test_reintentar_vuelve_a_escanear_el_mismo_dominio(self):
+        result = self._run(
+            [
+                {"status": 200, "body": _covered(2, None)},
+                {"status": 200, "body": _covered(4, 90)},
+            ],
+            retryCoverage=True,
+        )
+        self.assertTrue(result["first"]["coverageRetryVisible"])
+        self.assertEqual(result["requests"], ["POST /api/v1/scan"] * 2)
+        self.assertEqual(json.loads(result["bodies"][1]), {"domain": "empresa.com"})
+        self.assertEqual(result["risk"], "Riesgo bajo")
+        self.assertEqual(result["score"], "90")
+        self.assertEqual(result["coverage"], "")
+        self.assertFalse(result["coverageRetryVisible"])
+
+    def test_un_reintento_sin_medicion_descarta_el_pendiente_anterior(self):
+        result = self._run(
+            [
+                {"status": 200, "body": _covered(2, None)},
+                {"status": 200, "body": _covered(0, None)},
+            ],
+            retryCoverage=True,
+        )
+        self.assertIsNone(result["pending"])
+
+    def test_un_solo_modulo_caido_conserva_el_score(self):
+        result = self._run({"status": 200, "body": _covered(3, 90)})
+        self.assertEqual(result["risk"], "Riesgo bajo")
+        self.assertEqual(result["score"], "90")
+        self.assertIn("1 de 4 módulos", result["coverage"])
+        self.assertFalse(result["coverageRetryVisible"])
+
+
+class TestCoberturaEnElPanel(_FrontendCase):
+    def _run(self, scan: dict, profile: dict | None = None, **scenario) -> dict:
+        return self.run_js(
+            docs={
+                "users/uid-1": profile or {"plan": "business", "subscriptionStatus": "active"},
+                "users/uid-1/domains/empresa.com": {
+                    "scanCount": 1,
+                    "lastScore": 90,
+                    "lastScanAt": "2026-12-20T10:00:00Z",
+                },
+                "users/uid-1/domains/empresa.com/scans/scan-1": scan,
+            },
+            **scenario,
+        )
+
+    def test_analisis_incompleto_oculta_el_score_y_ofrece_reintentar(self):
+        for score in (None, 90):
+            with self.subTest(score=score):
+                result = self._run(_covered(2, score, "scan-1"))
+                self.assertEqual(result["score"], "Análisis incompleto")
+                self.assertIn("text-amber-600", result["scoreClass"])
+                self.assertNotIn("emerald", result["criticalClass"])
+                self.assertIn("Solo 2 de 4 módulos pudieron medir este dominio", result["coverage"])
+                self.assertTrue(result["coverageRetryVisible"])
+                self.assertIn("N/D", result["domains"])
+
+    def test_reintentar_relanza_el_escaneo(self):
+        fresh = {
+            **_covered(4, 85),
+            "history": {"recorded": True, "scan_id": "scan-2", "scan_count": 2},
+        }
+        result = self._run(
+            _covered(1, None, "scan-1"),
+            retryCoverage=True,
+            responses={"POST /api/v1/scan": {"status": 200, "body": fresh}},
+        )
+        self.assertEqual(result["requests"], ["POST /api/v1/scan"])
+        self.assertEqual(json.loads(result["bodies"][0]), {"domain": "empresa.com"})
+        self.assertEqual(result["score"], "85")
+        self.assertEqual(result["coverage"], "")
+        self.assertFalse(result["coverageRetryVisible"])
+
+    def test_reintentar_respeta_el_limite_del_plan(self):
+        result = self._run(_covered(2, None, "scan-1"), {"plan": "free"}, retryCoverage=True)
+        self.assertTrue(result["coverageRetryVisible"])
+        self.assertEqual(result["requests"], [])
+        self.assertIn("Business o Agencia", result["error"])
+
+    def test_un_modulo_caido_muestra_cobertura_parcial(self):
+        result = self._run(_covered(3, 90, "scan-1"))
+        self.assertEqual(result["score"], "90")
+        self.assertIn("Cobertura parcial: 3 de 4 módulos", result["coverage"])
+        self.assertFalse(result["coverageRetryVisible"])
+
+    def test_cobertura_completa_o_ausente_no_avisa(self):
+        for scan in (_covered(4, 90, "scan-1"), _scan("scan-1", 90)):
+            with self.subTest(coverage=scan.get("coverage")):
+                result = self._run(scan)
+                self.assertEqual(result["score"], "90")
+                self.assertEqual(result["coverage"], "")
+                self.assertFalse(result["coverageRetryVisible"])
+
+
 class TestFuncionesDePagoOcultasDeInicio(_FrontendCase):
     def test_nada_restringido_es_visible_antes_de_conocer_el_plan(self):
         gated = [el for el in self.elements if "data-plan-requerido" in el]

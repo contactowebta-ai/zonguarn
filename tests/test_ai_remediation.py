@@ -181,6 +181,24 @@ class TestGenerateRemediation(unittest.TestCase):
         self.assertIn("SSL_CERT_EXPIRED", kwargs["contents"])
         self.assertIn("No diagnosticas", kwargs["config"].system_instruction)
 
+    def test_modelo_por_defecto_sin_variable_de_entorno(self):
+        client = mock.Mock()
+        client.models.generate_content.return_value = mock.Mock(text=PLAN_MD)
+        with mock.patch.dict(os.environ, {ai_remediation.GEMINI_MODEL_ENV: ""}):
+            self.assertEqual(ai_remediation.gemini_model(), "gemini-3.5-flash-lite")
+            ai_remediation.generate_remediation(
+                "acme.com",
+                [{"code": "SSL_CERT_EXPIRED", "severity": "critical", "title": "Cert"}],
+                client=client,
+            )
+        self.assertEqual(
+            client.models.generate_content.call_args.kwargs["model"], "gemini-3.5-flash-lite"
+        )
+
+    def test_la_variable_de_entorno_sigue_teniendo_prioridad(self):
+        with mock.patch.dict(os.environ, {ai_remediation.GEMINI_MODEL_ENV: "otro-modelo"}):
+            self.assertEqual(ai_remediation.gemini_model(), "otro-modelo")
+
     def test_sin_clave_no_importa_el_sdk(self):
         with mock.patch.dict(os.environ, {"ZONGUARN_GEMINI_API_KEY": ""}, clear=False), \
              mock.patch.object(ai_remediation, "_gemini_client") as factory:

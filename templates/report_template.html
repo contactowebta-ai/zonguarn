@@ -171,6 +171,31 @@
       padding: 18px;
     }
 
+    .coverage-note {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      break-inside: avoid;
+      color: var(--muted);
+      font-size: 10px;
+      margin-top: 20px;
+      padding: 12px 16px;
+    }
+
+    .coverage-note h2 {
+      color: var(--ink);
+      font-size: 12px;
+      margin: 0 0 6px;
+    }
+
+    .coverage-note p { margin: 0 0 4px; }
+
+    .coverage-note ul {
+      margin: 4px 0 0;
+      padding-left: 16px;
+    }
+
+    .coverage-note li { margin-bottom: 2px; }
+
     .footer-note {
       border-top: 1px solid var(--line);
       color: var(--muted);
@@ -197,7 +222,11 @@
   <section class="score-panel">
     <div class="score-copy">
       <h2>Security Score</h2>
+      {% if coverage.insufficient %}
+      <p>Análisis incompleto: solo {{ coverage.modules_conclusive }} de {{ coverage.modules_total }} módulos pudieron medir este dominio.</p>
+      {% else %}
       <p>Resumen de los hallazgos confirmados por el motor de escaneo.</p>
+      {% endif %}
     </div>
     <div class="score">
       {% if score is not none %}{{ score }}{% else %}N/D{% endif %}
@@ -229,8 +258,29 @@
       </ol>
     </article>
     {% else %}
+    {% if context_notes %}
+    <p class="empty">No hay prioridades de acción confirmadas en lo que se pudo medir.</p>
+    {% else %}
     <p class="empty">No hay hallazgos traducidos para incluir en este reporte.</p>
+    {% endif %}
     {% endfor %}
+
+    {% if context_notes or module_states %}
+    <section class="coverage-note">
+      <h2>Cobertura y estado de los módulos</h2>
+      {% if module_states %}
+      <p>{% for item in module_states %}{{ item.module }}: {{ item.state }}{% if not loop.last %} · {% endif %}{% endfor %}</p>
+      {% endif %}
+      {% if context_notes %}
+      <p>Datos informativos y mediciones no concluyentes (no son prioridades de acción):</p>
+      <ul>
+        {% for note in context_notes %}
+        <li>{{ note.module }}: {{ note.text }}</li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+    </section>
+    {% endif %}
   </main>
 
   <p class="footer-note">

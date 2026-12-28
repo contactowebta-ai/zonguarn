@@ -37,7 +37,7 @@ router = APIRouter(tags=["Remediación IA"])
 
 GEMINI_API_KEY_ENV = "ZONGUARN_GEMINI_API_KEY"
 GEMINI_MODEL_ENV = "ZONGUARN_GEMINI_MODEL"
-DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 GEMINI_TIMEOUT_MS = 60_000
 
 CACHE_FIELD = "ai_remediation_md"

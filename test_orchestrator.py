@@ -25,12 +25,16 @@ from unittest import mock
 from core_types import Finding, ScanStatus, Severity
 from orchestrator import (
     BASE_SCORE,
+    COVERAGE_COMPLETE,
+    COVERAGE_INCOMPLETE,
+    COVERAGE_PARTIAL,
     HEADERS_MODULE,
     SSL_MODULE,
     PORTS_MODULE,
     SUBDOMAINS_MODULE,
     DomainScanReport,
     calculate_security_score,
+    coverage_status,
     main,
     scan_domain,
     scan_domain_async,
@@ -374,18 +378,66 @@ class TestScanDomain(unittest.TestCase):
         self.assertEqual(report.modules[PORTS_MODULE].status, ScanStatus.COMPLETED)
         self.assertEqual(report.modules[SUBDOMAINS_MODULE].status, ScanStatus.COMPLETED)
 
-    def test_cobertura_parcial(self):
+    def test_cobertura_parcial_con_un_modulo_caido_conserva_el_score(self):
         caido = _FakeResult(status=ScanStatus.DNS_ERROR)
         headers_result = _FakeResult(findings=_findings(Severity.HIGH))
 
-        with _patch_modules(caido, headers_result, caido, caido):
+        with _patch_modules(caido, headers_result):
             report = scan_domain("ejemplo.com")
 
         self.assertFalse(report.is_complete)
-        self.assertEqual(report.modules_conclusive, 1)
+        self.assertEqual(report.modules_conclusive, 3)
         self.assertEqual(report.modules_total, 4)
+        self.assertEqual(report.coverage_status, COVERAGE_PARTIAL)
         # Se puntua lo que si se pudo medir.
         self.assertEqual(report.security_score, 85)
+
+    def test_dos_o_mas_modulos_caidos_no_publican_score(self):
+        caido = _FakeResult(status=ScanStatus.TIMEOUT)
+        headers_result = _FakeResult(findings=_findings(Severity.HIGH))
+        casos = {
+            2: (caido, headers_result, caido, None),
+            1: (caido, headers_result, caido, caido),
+        }
+        for concluyentes, resultados in casos.items():
+            with self.subTest(concluyentes=concluyentes):
+                with _patch_modules(*resultados):
+                    report = scan_domain("ejemplo.com")
+
+                self.assertEqual(report.modules_conclusive, concluyentes)
+                self.assertIsNone(report.security_score)
+                self.assertFalse(report.score_available)
+                self.assertEqual(report.coverage_status, COVERAGE_INCOMPLETE)
+                # Lo confirmado se conserva aunque no haya score.
+                self.assertEqual(len(report.findings), 1)
+                payload = json.loads(report.to_json())
+                self.assertIsNone(payload["security_score"])
+                self.assertEqual(payload["coverage"]["status"], "incomplete")
+
+    def test_un_modulo_completado_pero_no_concluyente_cuenta_como_caido(self):
+        class _NoConcluyente(_FakeResult):
+            @property
+            def is_conclusive(self) -> bool:
+                return False
+
+        with _patch_modules(_NoConcluyente(), _NoConcluyente()):
+            report = scan_domain("ejemplo.com")
+
+        self.assertIsNone(report.security_score)
+        self.assertEqual(report.coverage_status, COVERAGE_INCOMPLETE)
+
+    def test_clasificacion_de_cobertura(self):
+        esperado = {
+            4: COVERAGE_COMPLETE,
+            3: COVERAGE_PARTIAL,
+            2: COVERAGE_INCOMPLETE,
+            1: COVERAGE_INCOMPLETE,
+            0: COVERAGE_INCOMPLETE,
+        }
+        for concluyentes, estado in esperado.items():
+            with self.subTest(concluyentes=concluyentes):
+                self.assertEqual(coverage_status(4, concluyentes), estado)
+        self.assertEqual(coverage_status(0, 0), COVERAGE_INCOMPLETE)
 
     def test_sin_modulos_concluyentes_el_score_es_none(self):
         # Un dominio caido no es "seguro": el motor no afirma lo que no midio.
@@ -482,6 +534,7 @@ class TestReportSerialization(unittest.TestCase):
         self.assertEqual(payload["coverage"]["modules_total"], 4)
         self.assertEqual(payload["coverage"]["modules_conclusive"], 3)
         self.assertFalse(payload["coverage"]["is_complete"])
+        self.assertEqual(payload["coverage"]["status"], "partial")
 
     def test_los_detalles_se_omiten_por_defecto(self):
         payload = self._report().to_dict()
@@ -571,6 +624,13 @@ class TestCli(unittest.TestCase):
         self.assertIn("no disponible", salida)
         self.assertIn("no pudo ser evaluado", salida)
         # Un dominio no evaluable no puede pasar como correcto en un pipeline.
+        self.assertEqual(code, 1)
+
+    def test_el_texto_explica_un_analisis_incompleto(self):
+        caido = _FakeResult(status=ScanStatus.TIMEOUT)
+        code, salida = self._run_cli(["ejemplo.com"], caido, caido)
+
+        self.assertIn("Analisis incompleto: solo 2 de 4", salida)
         self.assertEqual(code, 1)
 
     def test_el_texto_avisa_de_cobertura_parcial(self):

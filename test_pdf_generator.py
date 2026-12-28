@@ -151,6 +151,89 @@ class TestTemplateRendering(unittest.TestCase):
             )
 
 
+class TestContextFindings(unittest.TestCase):
+    """INFO y no concluyentes solo aparecen en la nota de cobertura."""
+
+    def _context(self, code, severity, title, module="subdomains"):
+        return {"finding_code": code, "severity": severity, "title": title, "module": module}
+
+    def _translated(self, code, severity):
+        return {
+            "finding_code": code,
+            "titulo_amigable": f"Falso riesgo {code}",
+            "impacto_negocio": "Impacto inventado.",
+            "plan_de_accion": ["Paso innecesario."],
+            "severity": severity,
+            "titulo_tecnico": f"Tecnico {code}",
+            "modules": ["subdomains"],
+        }
+
+    def test_info_y_no_concluyentes_van_a_la_nota_de_cobertura(self):
+        report = {
+            **_report(),
+            "findings": [
+                self._context("SSL_CERT_EXPIRED", "critical", "Certificado expirado", "ssl_tls"),
+                self._context("SUB_NONE_FOUND", "info", "Sin subdominios"),
+                self._context("SSL_SCAN_INCONCLUSIVE", "medium", "TLS no concluyente", "ssl_tls"),
+            ],
+            "module_status": {
+                "ssl_tls": {"status": "tls_error", "is_conclusive": False},
+                "subdomains": {"status": "completed", "is_conclusive": True},
+            },
+        }
+        translations = _translations() + [
+            self._translated("SUB_NONE_FOUND", "info"),
+            self._translated("SSL_SCAN_INCONCLUSIVE", "medium"),
+        ]
+        html = pdf_generator.render_executive_html(report, translations)
+        prioridades, nota = html.split('<section class="coverage-note">')
+
+        self.assertEqual(html.count('<article class="finding'), 1)
+        self.assertNotIn("Falso riesgo", html)
+        self.assertNotIn("Sin subdominios", prioridades)
+        self.assertIn("Cobertura y estado de los módulos", nota)
+        self.assertIn("Subdominios: Sin subdominios", nota)
+        self.assertIn("Certificado SSL/TLS: TLS no concluyente", nota)
+        self.assertIn("Certificado SSL/TLS: no concluyente", nota)
+        self.assertIn("Subdominios: medido", nota)
+
+    def test_filtra_traducciones_aunque_falten_los_hallazgos(self):
+        html = pdf_generator.render_executive_html(
+            _report(), [self._translated("SUB_SCAN_INCONCLUSIVE", "info")]
+        )
+        self.assertNotIn('<article class="finding', html)
+        self.assertIn("No hay prioridades de acción confirmadas", html)
+        self.assertIn("Tecnico SUB_SCAN_INCONCLUSIVE", html)
+
+    def test_la_severidad_del_motor_manda_sobre_la_traduccion(self):
+        report = {**_report(), "findings": [self._context("SUB_INVENTORY", "info", "Inventario")]}
+        translation = self._translated("SUB_INVENTORY", None)
+        del translation["severity"]
+        html = pdf_generator.render_executive_html(report, [translation])
+        self.assertNotIn("Falso riesgo", html)
+        self.assertIn("Inventario", html)
+
+    def test_sin_contexto_no_hay_nota(self):
+        html = pdf_generator.render_executive_html(_report(), _translations())
+        self.assertNotIn('<section class="coverage-note">', html)
+
+    def test_la_nota_escapa_contenido_no_confiable(self):
+        report = {**_report(), "findings": [self._context("SUB_INVENTORY", "info", "<b>x</b>")]}
+        html = pdf_generator.render_executive_html(report, [])
+        self.assertNotIn("<b>x</b>", html)
+        self.assertIn("&lt;b&gt;x&lt;/b&gt;", html)
+
+    def test_cobertura_insuficiente_no_muestra_score(self):
+        report = {
+            **_report(90),
+            "coverage": {"modules_total": 4, "modules_conclusive": 2, "is_complete": False},
+        }
+        html = pdf_generator.render_executive_html(report, [])
+        self.assertIn("N/D", html)
+        self.assertIn("Análisis incompleto: solo 2 de 4 módulos", html)
+        self.assertNotIn(pdf_generator._SCORE_GREEN, html)
+
+
 class TestPdfExport(unittest.TestCase):
     def test_mockea_weasyprint_y_le_entrega_html_renderizado(self):
         with tempfile.TemporaryDirectory() as directory:

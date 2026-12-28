@@ -28,8 +28,13 @@ los hallazgos son INFO y la formula daria 100: un puntaje perfecto sobre un
 dominio del que no sabemos nada. En ese caso el score se reporta como `None` con
 `is_complete=False`. El motor nunca afirma lo que no midio.
 
-Cuando algunos modulos si respondieron, se reporta el score de lo evaluado y el
-bloque `coverage` explicita que la cobertura fue parcial.
+La misma regla aplica cuando la mitad o menos de los modulos pudo medir: con
+tan poca cobertura un score alto se leeria como "riesgo bajo". El score queda
+en `None` y `coverage.status` vale `incomplete`. Los hallazgos confirmados se
+conservan.
+
+Si solo falta una minoria de los modulos, se reporta el score de lo evaluado y
+`coverage.status` vale `partial`.
 
 Uso rapido
 ----------
@@ -61,6 +66,9 @@ from subdomains_core import SubdomainsScanConfig, scan_subdomains
 
 __all__ = [
     "BASE_SCORE",
+    "COVERAGE_COMPLETE",
+    "COVERAGE_INCOMPLETE",
+    "COVERAGE_PARTIAL",
     "HEADERS_MODULE",
     "PORTS_MODULE",
     "SSL_MODULE",
@@ -68,6 +76,7 @@ __all__ = [
     "DomainScanReport",
     "ModuleOutcome",
     "calculate_security_score",
+    "coverage_status",
     "scan_domain",
     "scan_domain_async",
     "scan_domains",
@@ -78,6 +87,13 @@ logger.addHandler(logging.NullHandler())
 
 BASE_SCORE = 100
 """Puntaje de partida. Cada hallazgo resta segun su severidad."""
+
+COVERAGE_COMPLETE = "complete"
+"""Todos los modulos fueron concluyentes."""
+COVERAGE_PARTIAL = "partial"
+"""Falto algun modulo, pero se midio mas de la mitad: el score sigue siendo util."""
+COVERAGE_INCOMPLETE = "incomplete"
+"""La mitad o menos de los modulos fue concluyente: no se publica score."""
 
 SSL_MODULE = "ssl_tls"
 HEADERS_MODULE = "security_headers"
@@ -131,6 +147,19 @@ def calculate_security_score(findings: list[Finding]) -> int:
     """
     penalty = sum(finding.severity.penalty for finding in findings)
     return max(0, BASE_SCORE - penalty)
+
+
+def coverage_status(modules_total: int, modules_conclusive: int) -> str:
+    """Clasifica cuanto del dominio se pudo medir.
+
+    Con los cuatro modulos de la Fase 1: 4 concluyentes es `complete`, 3 es
+    `partial` y 2 o menos (cobertura <= 50%) es `incomplete`.
+    """
+    if modules_total <= 0 or modules_conclusive * 2 <= modules_total:
+        return COVERAGE_INCOMPLETE
+    if modules_conclusive >= modules_total:
+        return COVERAGE_COMPLETE
+    return COVERAGE_PARTIAL
 
 
 # ---------------------------------------------------------------------------
@@ -194,8 +223,8 @@ class DomainScanReport:
     duration_ms: int
 
     security_score: int | None
-    """None si ningun modulo pudo evaluar el dominio: el motor no afirma lo que
-    no midio."""
+    """None si la mitad o menos de los modulos pudo evaluar el dominio: el motor
+    no afirma lo que no midio."""
 
     modules: dict[str, ModuleOutcome] = field(default_factory=dict)
     findings: list[tuple[str, Finding]] = field(default_factory=list)
@@ -218,6 +247,10 @@ class DomainScanReport:
     def is_complete(self) -> bool:
         """True si todos los modulos pudieron evaluar el dominio."""
         return self.modules_total > 0 and self.modules_conclusive == self.modules_total
+
+    @property
+    def coverage_status(self) -> str:
+        return coverage_status(self.modules_total, self.modules_conclusive)
 
     @property
     def score_available(self) -> bool:
@@ -261,6 +294,8 @@ class DomainScanReport:
                 "modules_total": self.modules_total,
                 "modules_conclusive": self.modules_conclusive,
                 "is_complete": self.is_complete,
+                # Dentro de `coverage` para que el historial lo persista tal cual.
+                "status": self.coverage_status,
             },
             "modules": {
                 name: outcome.to_dict(include_detail=include_details)
@@ -432,10 +467,10 @@ def scan_domain(
         [(outcome.module, outcome.findings) for outcome in outcomes]
     )
 
-    any_conclusive = any(outcome.is_conclusive for outcome in outcomes)
+    conclusive = sum(1 for outcome in outcomes if outcome.is_conclusive)
     score = (
         calculate_security_score([finding for _, finding in findings])
-        if any_conclusive
+        if coverage_status(len(outcomes), conclusive) != COVERAGE_INCOMPLETE
         else None
     )
 
@@ -514,7 +549,13 @@ def _format_human(report: DomainScanReport) -> str:
     # El Security Score es el foco visual: va primero y solo.
     if report.security_score is None:
         lines.append("  SECURITY SCORE: no disponible")
-        lines.append("  El dominio no pudo ser evaluado por ningun modulo.")
+        if report.modules_conclusive:
+            lines.append(
+                f"  Analisis incompleto: solo {report.modules_conclusive} de "
+                f"{report.modules_total} modulos pudieron medir este dominio."
+            )
+        else:
+            lines.append("  El dominio no pudo ser evaluado por ningun modulo.")
     else:
         lines.append(f"  SECURITY SCORE: {report.security_score} / 100")
         lines.append(f"  {_score_bar(report.security_score)}")
