@@ -7,6 +7,7 @@
 <meta name="description" content="Auditoría de seguridad perimetral externa para PyMEs. Sin agentes, sin tocar su servidor. Diagnóstico claro en menos de un minuto.">
 <meta name="theme-color" content="#ffffff">
 
+<link rel="icon" type="image/svg+xml" href="logo-zonguarn.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800;900&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -960,6 +961,10 @@
       applyModuleStates(report.modules);
       loadBar.style.width = '100%';
       renderResults(report, domain);
+      // Ya aquí y no solo en #unlock-btn: el visitante también llega al panel
+      // por "Iniciar sesión" o "Crear cuenta". Un dominio no evaluable no se
+      // guarda: al adoptarlo ocuparía el cupo de la cuenta sin aportar nada.
+      if (report.score_available) stashPendingScan();
     } catch (failure) {
       clearTimers();
       handleFailure(failure, domain);

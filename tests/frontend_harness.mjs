@@ -193,6 +193,12 @@ function dashboardState() {
     planStatus: byId("remediation-status").textContent,
     rescanVisible: shown("rescan-btn"),
     billingVisible: shown("manage-billing-btn"),
+    planUpsellVisible: shown("remediation-upsell"),
+    reportsTabVisible: shown("tab-reportes"),
+    reportsLockVisible: shown("tab-reportes-lock"),
+    reportsPanelVisible: shown("panel-reportes"),
+    reportsLocked: shown("reportes-locked"),
+    reportsUnlocked: shown("reportes-unlocked"),
     pendingKept: sessionStorage.getItem(PENDING_SCAN_KEY) !== null,
   };
 }
@@ -214,6 +220,10 @@ async function runDashboard() {
     byId("scan-form").dispatch("submit");
     await settle();
   }
+  if (scenario.openTab) {
+    byId(scenario.openTab).dispatch("click");
+    await settle();
+  }
   if (scenario.generatePlan) {
     byId("remediation-generate-btn").dispatch("click");
     await settle();
@@ -228,7 +238,13 @@ async function runLanding() {
   byId("domain").value = "empresa.com";
   byId("scan-form").dispatch("submit");
   await settle();
+  // Un escaneo correcto respeta la pantalla de carga mínima (~1,4 s).
+  for (let i = 0; i < 60 && !byId("view-loading").hidden; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
   return {
+    resultsVisible: !byId("view-results").hidden,
+    pending: JSON.parse(sessionStorage.getItem(PENDING_SCAN_KEY)),
     errorVisible: !byId("view-error").hidden,
     message: ["error-code", "error-title", "error-detail"].map((id) => byId(id).textContent).join(" "),
   };

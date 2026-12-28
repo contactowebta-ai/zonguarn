@@ -28,6 +28,9 @@ out/
 firebase-debug.log
 firebase-debug.*.log
 
+# Capturas y artefactos de pruebas E2E (Playwright)
+e2e-artifacts/
+
 # Sistema operativo / editor
 .DS_Store
 Thumbs.db

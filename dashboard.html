@@ -7,6 +7,7 @@
 <meta name="description" content="Panel de control de Zonguarn para monitorear la superficie expuesta.">
 <meta name="theme-color" content="#ffffff">
 
+<link rel="icon" type="image/svg+xml" href="logo-zonguarn.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -40,6 +41,9 @@
   /* Las utilidades de Tailwind (.flex, .grid) pisan el display:none que el
      navegador asocia a `hidden`; sin !important el elemento sigue visible. */
   [hidden] { display: none !important; }
+  /* Lo que depende del plan nace con `hidden` y lo revela applyPlanGates().
+     La regla va aquí para no depender de que Tailwind ya haya cargado. */
+  [data-plan-requerido].hidden { display: none !important; }
   #domain[aria-invalid='true'],
   #add-domain-input[aria-invalid='true'] {
     outline: 2px solid #dc2626;
@@ -75,8 +79,8 @@
     <nav class="flex gap-1 overflow-x-auto px-3 pb-3 lg:block lg:space-y-1 lg:px-3 lg:pb-6" aria-label="Panel">
       <button type="button" class="nav-item whitespace-nowrap rounded-xl px-3 py-2.5 text-left text-[13px] font-medium text-slate-500 outline-none transition-all duration-200 hover:bg-slate-50 hover:text-slate-900 active:scale-95" data-tab="resumen" aria-current="page">Resumen</button>
       <button type="button" class="nav-item whitespace-nowrap rounded-xl px-3 py-2.5 text-left text-[13px] font-medium text-slate-500 outline-none transition-all duration-200 hover:bg-slate-50 hover:text-slate-900 active:scale-95" data-tab="dominios">Mis Dominios</button>
-      <button type="button" class="nav-item whitespace-nowrap rounded-xl px-3 py-2.5 text-left text-[13px] font-medium text-slate-500 outline-none transition-all duration-200 hover:bg-slate-50 hover:text-slate-900 active:scale-95" data-tab="reportes" data-plan-requerido="starter">Reportes IA</button>
-      <button type="button" class="nav-item whitespace-nowrap rounded-xl px-3 py-2.5 text-left text-[13px] font-medium text-slate-500 outline-none transition-all duration-200 hover:bg-slate-50 hover:text-slate-900 active:scale-95" data-tab="api" data-plan-requerido="agencia">API / Integraciones</button>
+      <button type="button" id="tab-reportes" class="nav-item hidden whitespace-nowrap rounded-xl px-3 py-2.5 text-left text-[13px] font-medium text-slate-500 outline-none transition-all duration-200 hover:bg-slate-50 hover:text-slate-900 active:scale-95" data-tab="reportes" data-plan-requerido="starter">Reportes IA<span id="tab-reportes-lock" hidden><svg viewBox="0 0 24 24" class="ml-1.5 inline h-3 w-3 align-[-1px]" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.5" y="10.5" width="15" height="10.5" rx="1.5"/><path d="M8 10.5V7.4a4 4 0 0 1 8 0v3.1"/></svg><span class="sr-only"> (requiere Starter)</span></span></button>
+      <button type="button" class="nav-item hidden whitespace-nowrap rounded-xl px-3 py-2.5 text-left text-[13px] font-medium text-slate-500 outline-none transition-all duration-200 hover:bg-slate-50 hover:text-slate-900 active:scale-95" data-tab="api" data-plan-requerido="agencia">API / Integraciones</button>
     </nav>
 
     <div class="hidden border-t border-slate-200 px-5 py-6 lg:block">
@@ -99,7 +103,7 @@
           <div class="flex items-center gap-2">
             <span id="plan-badge" class="rounded-full border border-slate-200 bg-white px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.14em] text-slate-900 shadow-sm">Plan: —</span>
             <button type="button" id="manage-billing-btn" data-plan-requerido="business"
-              class="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-[12px] font-semibold text-slate-700 shadow-sm outline-none transition-all duration-200 hover:border-slate-900 hover:text-slate-900 active:scale-95 disabled:cursor-wait disabled:opacity-60">
+              class="hidden rounded-full border border-slate-200 bg-white px-3 py-1.5 text-[12px] font-semibold text-slate-700 shadow-sm outline-none transition-all duration-200 hover:border-slate-900 hover:text-slate-900 active:scale-95 disabled:cursor-wait disabled:opacity-60">
               Gestionar suscripción
             </button>
           </div>
@@ -143,7 +147,7 @@
             <p class="mt-1 text-[14px] text-slate-500">Resultado crudo del motor. Sin interpretación de IA.</p>
           </div>
           <button type="button" id="rescan-btn" data-plan-requerido="business"
-            class="rounded-xl bg-slate-900 px-4 py-2.5 text-[13px] font-semibold text-white outline-none transition-all duration-200 hover:bg-slate-800 active:scale-95 disabled:opacity-50">
+            class="hidden rounded-xl bg-slate-900 px-4 py-2.5 text-[13px] font-semibold text-white outline-none transition-all duration-200 hover:bg-slate-800 active:scale-95 disabled:opacity-50">
             Re-escaneo manual
           </button>
         </div>
@@ -223,6 +227,11 @@
                 class="rounded-xl bg-slate-900 px-4 py-2.5 text-[13px] font-semibold text-white outline-none transition-all duration-200 hover:bg-slate-800 active:scale-95 disabled:cursor-wait disabled:opacity-60">
                 Generar Plan de Acción Ejecutivo (IA)
               </button>
+              <a id="remediation-upsell" href="paquetes.html" hidden
+                class="inline-flex items-center gap-2 rounded-xl bg-signal px-4 py-2.5 text-[13px] font-semibold text-white outline-none transition-all duration-200 hover:bg-signal/90 focus-visible:ring-4 focus-visible:ring-signal/25 active:scale-95">
+                <svg viewBox="0 0 24 24" class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.5" y="10.5" width="15" height="10.5" rx="1.5"/><path d="M8 10.5V7.4a4 4 0 0 1 8 0v3.1"/></svg>
+                Desbloquear con Starter — $19
+              </a>
             </div>
             <p id="remediation-status" role="status" class="mt-3 text-[12px] text-slate-500"></p>
             <div id="remediation-body" hidden class="markdown-body mt-4 border-t border-slate-100 pt-4 text-[14px] leading-relaxed text-slate-800"></div>
@@ -259,6 +268,19 @@
       </section>
 
       <section id="panel-reportes" class="panel" data-panel="reportes" data-plan-requerido="starter" hidden>
+        <article id="reportes-locked" hidden class="rounded-xl border border-slate-200 bg-white px-6 py-12 text-center shadow-sm">
+          <span class="mx-auto grid h-11 w-11 place-items-center rounded-xl bg-slate-900 text-white">
+            <svg viewBox="0 0 24 24" class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.5" y="10.5" width="15" height="10.5" rx="1.5"/><path d="M8 10.5V7.4a4 4 0 0 1 8 0v3.1"/></svg>
+          </span>
+          <h2 class="mt-5 text-[18px] font-bold tracking-[-0.03em] text-slate-900">Reportes IA</h2>
+          <p class="mx-auto mt-2 max-w-md text-[14px] leading-relaxed text-slate-500">
+            El PDF ejecutivo explica cada hallazgo en lenguaje de negocio, con sus pasos de remediación. Pago único, sin suscripción.
+          </p>
+          <a id="reportes-upsell" href="paquetes.html"
+            class="mt-6 inline-flex rounded-xl bg-signal px-5 py-3 text-[14px] font-semibold text-white outline-none transition-all duration-200 hover:bg-signal/90 focus-visible:ring-4 focus-visible:ring-signal/25 active:scale-95">
+            Desbloquear con Starter — $19
+          </a>
+        </article>
         <div id="reportes-unlocked" class="space-y-6">
           <div>
             <h2 class="text-[20px] font-bold tracking-[-0.03em] text-slate-900">Reportes IA</h2>
@@ -858,6 +880,8 @@
     const button = document.getElementById('remediation-generate-btn');
     const status = document.getElementById('remediation-status');
     const body = document.getElementById('remediation-body');
+    const upsell = document.getElementById('remediation-upsell');
+    upsell.hidden = true;
     const markdown = remediationMarkdownOf(report);
     const scanId = scanIdOf(report);
     const paid = userPlan && userPlan !== DEFAULT_PLAN;
@@ -878,9 +902,32 @@
     const needed = needsRemediation(report);
     button.hidden = !paid || !scanId || !needed;
     button.disabled = false;
-    if (paid && !needed) {
+    upsell.hidden = !showsStarterUpsell();
+    if (!needed && (paid || !upsell.hidden)) {
       status.textContent = 'Este escaneo no tiene hallazgos críticos ni altos: no requiere plan de acción.';
+      // Con Starter este plan tampoco se generaría: que el CTA no lo prometa.
+      if (!upsell.hidden) status.textContent += ' Starter sí incluye el reporte ejecutivo en PDF.';
     }
+  }
+
+  /* La oferta de Starter solo se muestra a una cuenta Free confirmada. No si:
+     - no se pudo leer el plan: podría ser de pago;
+     - es Business/Agencia con el cobro pendiente: le toca regularizarlo;
+     - vuelve de Stripe y el pago sigue sin confirmarse: pagaría dos veces. */
+  function showsStarterUpsell() {
+    return !planUnavailable && !hasSubscription && userPlan === DEFAULT_PLAN && checkoutNote.hidden;
+  }
+
+  /* applyPlanGates() oculta Reportes IA a Free; aquí se vuelve a mostrar, pero
+     con candado y la oferta en lugar del reporte. */
+  function applyStarterUpsell() {
+    const locked = showsStarterUpsell();
+    const hide = !locked && !meetsRequiredPlan(userPlan, 'starter');
+    document.getElementById('tab-reportes').classList.toggle('hidden', hide);
+    document.getElementById('panel-reportes').classList.toggle('hidden', hide);
+    document.getElementById('tab-reportes-lock').hidden = !locked;
+    document.getElementById('reportes-locked').hidden = !locked;
+    document.getElementById('reportes-unlocked').hidden = locked;
   }
 
   const remediationGenerateBtn = document.getElementById('remediation-generate-btn');
@@ -1728,6 +1775,7 @@
     // Business y Agencia re-escanean sin tope; para el resto el botón está
     // oculto por data-plan-requerido y la nota explica el porqué.
     rescanBtn.textContent = 'Re-escaneo manual';
+    applyStarterUpsell();
     // El texto de "Mis dominios" depende de la cuota: lo gestiona applyQuotaUi.
   }
 
@@ -1751,10 +1799,6 @@
     };
     if (!canTrack(domain)) {
       reject(quotaMessage());
-      return;
-    }
-    if (rescanBlocked(domain)) {
-      reject(rescanMessage(domain));
       return;
     }
     loadingHost.textContent = domain;
@@ -1833,7 +1877,13 @@
     // Prioridad al escaneo que el usuario trae de la landing: es más reciente
     // que cualquier histórico y es lo que vino a ver tras registrarse o pagar.
     const pending = readPendingScan();
-    if (pending) {
+    const pendingDomain = pending ? String(pending.domain || '').trim() : '';
+    // Un dominio que ya tiene escaneos no puede adoptar otro (el servidor lo
+    // rechaza): no es un error del usuario, se abre su historial y ya está.
+    const knownDomain = scanCountOf(pendingDomain) >= 1 ? pendingDomain : '';
+    if (knownDomain) {
+      clearPendingScan();
+    } else if (pending) {
       await adoptPendingRespectingQuota(pending);
       return;
     }
@@ -1843,7 +1893,8 @@
     }
 
     try {
-      const stored = await fetchInitialScan(user.uid, data);
+      const stored = (knownDomain && await fetchLatestDomainScan(user.uid, knownDomain))
+        || await fetchInitialScan(user.uid, data);
       if (stored) restoreScan(stored);
       else showScanView('empty');
     } catch (error) {
@@ -1866,6 +1917,7 @@
       confirmingCheckout = true;
       checkoutNoteText.textContent = 'Confirmando tu pago…';
       checkoutNote.hidden = false;
+      applyStarterUpsell();
       for (let attempt = 0; attempt < CHECKOUT_POLL_ATTEMPTS; attempt += 1) {
         await new Promise((resolve) => window.setTimeout(resolve, CHECKOUT_POLL_INTERVAL_MS));
         if (currentUid !== user.uid) return;

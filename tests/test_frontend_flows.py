@@ -424,6 +424,36 @@ class TestEscaneoPendiente(_FrontendCase):
         self.assertEqual(result["error"], "ya se registró")
         self.assertEqual(result["connection"], "")
 
+    def test_un_dominio_ya_escaneado_abre_su_historial_sin_error(self):
+        def entry(at: str) -> dict:
+            return {"scanCount": 1, "lastScanAt": f"{at}T10:00:00Z"}
+
+        for profile in (
+            {"plan": "free"},
+            {"plan": "starter", "paidAt": "2026-12-01"},
+            {"plan": "agencia", "subscriptionStatus": "active"},
+        ):
+            with self.subTest(plan=profile["plan"]):
+                result = self._run(
+                    self.ADOPTED,
+                    docs={
+                        "users/uid-1": profile,
+                        # Más reciente: sin pendiente, el panel abriría este.
+                        "users/uid-1/domains/otra.com": entry("2026-12-26"),
+                        "users/uid-1/domains/otra.com/scans/scan-9": _scan(
+                            "scan-9", 88, domain="otra.com"
+                        ),
+                        "users/uid-1/domains/empresa.com": entry("2026-12-20"),
+                        "users/uid-1/domains/empresa.com/scans/scan-1": _scan("scan-1", 55),
+                    },
+                )
+                self.assertEqual(result["score"], "55")
+                self.assertTrue(result["resultsVisible"])
+                self.assertEqual(result["error"], "")
+                self.assertEqual(result["connection"], "")
+                self.assertFalse(result["pendingKept"])
+                self.assertEqual(result["requests"], [])
+
     def test_escanear_el_dominio_a_mano_descarta_el_pendiente(self):
         result = self.run_js(
             docs=self.DOCS,
@@ -526,6 +556,147 @@ class TestLandingSinConexion(_FrontendCase):
         self.assertIn("Revise su conexión a internet", result["message"])
         for leak in ("uvicorn", "127.0.0.1", "8000", "API", "/api/"):
             self.assertNotIn(leak, result["message"])
+
+
+class TestLandingGuardaElEscaneo(_FrontendCase):
+    def _scan_landing(self, reply: dict) -> dict:
+        return self.run_js(
+            action="landing",
+            elements=self.landing_elements,
+            responses={"POST /api/v1/scan": reply},
+        )
+
+    def test_se_guarda_al_terminar_sin_pulsar_desbloquear(self):
+        result = self._scan_landing({"status": 200, "body": _scan(None, 75)})
+        self.assertTrue(result["resultsVisible"])
+        self.assertEqual(result["pending"]["domain"], "empresa.com")
+        self.assertEqual(result["pending"]["report"]["security_score"], 75)
+        self.assertGreater(result["pending"]["savedAt"], 0)
+
+    def test_un_escaneo_fallido_no_se_guarda(self):
+        result = self._scan_landing({"status": 504, "body": {"detail": "tiempo agotado"}})
+        self.assertTrue(result["errorVisible"])
+        self.assertIsNone(result["pending"])
+
+    def test_un_dominio_no_evaluable_no_se_guarda(self):
+        # Adoptarlo gastaría el único cupo de una cuenta Free.
+        report = {**_scan(None, 0), "security_score": None, "score_available": False}
+        result = self._scan_landing({"status": 200, "body": report})
+        self.assertTrue(result["resultsVisible"])
+        self.assertIsNone(result["pending"])
+
+
+class TestFuncionesDePagoOcultasDeInicio(_FrontendCase):
+    def test_nada_restringido_es_visible_antes_de_conocer_el_plan(self):
+        gated = [el for el in self.elements if "data-plan-requerido" in el]
+        self.assertTrue(gated)
+        for el in gated:
+            if el.get("id") == "download-pdf":
+                continue  # Lo oculta su panel, que nace con `hidden`.
+            with self.subTest(element=el.get("id") or el.get("data-tab")):
+                self.assertTrue("hidden" in el or "hidden" in el.get("class", "").split())
+
+
+class TestOfertaStarter(_FrontendCase):
+    def _load(self, profile: dict, *severities: str, **scenario) -> dict:
+        scan = _scan("scan-1", 60)
+        scan["findings"] = [{"code": f"F_{s}", "severity": s} for s in severities]
+        return self.run_js(
+            docs={
+                "users/uid-1": profile,
+                "users/uid-1/domains/empresa.com": {
+                    "scanCount": 1,
+                    "lastScanAt": "2026-12-20T10:00:00Z",
+                },
+                "users/uid-1/domains/empresa.com/scans/scan-1": scan,
+            },
+            **scenario,
+        )
+
+    def _assert_sin_oferta(self, state: dict) -> None:
+        self.assertFalse(state["planUpsellVisible"])
+        self.assertFalse(state["reportsLockVisible"])
+        self.assertFalse(state["reportsLocked"])
+
+    def test_free_ve_el_candado_y_la_oferta(self):
+        result = self._load({"plan": "free"}, "high", openTab="tab-reportes")
+        self.assertTrue(result["planUpsellVisible"])
+        self.assertFalse(result["planButtonVisible"])
+        self.assertEqual(result["planStatus"], "")
+        self.assertTrue(result["reportsTabVisible"])
+        self.assertTrue(result["reportsLockVisible"])
+        self.assertTrue(result["reportsPanelVisible"])
+        self.assertTrue(result["reportsLocked"])
+        self.assertFalse(result["reportsUnlocked"])
+
+    def test_free_sin_criticos_no_promete_un_plan_que_no_se_generaria(self):
+        result = self._load({"plan": "free"}, "medium")
+        self.assertTrue(result["planUpsellVisible"])
+        self.assertIn("no requiere plan de acción", result["planStatus"])
+        self.assertIn("PDF", result["planStatus"])
+
+    def test_los_planes_de_pago_no_ven_la_oferta(self):
+        for profile in (
+            {"plan": "starter", "paidAt": "2026-12-01"},
+            {"plan": "business", "subscriptionStatus": "active"},
+            {"plan": "agencia", "subscriptionStatus": "active"},
+        ):
+            with self.subTest(plan=profile["plan"]):
+                result = self._load(profile, "high", openTab="tab-reportes")
+                self._assert_sin_oferta(result)
+                self.assertTrue(result["reportsPanelVisible"])
+                self.assertTrue(result["reportsUnlocked"])
+                self.assertTrue(result["planButtonVisible"])
+
+    def test_con_el_cobro_pendiente_no_se_ofrece_starter(self):
+        result = self._load({"plan": "business", "subscriptionStatus": "past_due"}, "high")
+        self._assert_sin_oferta(result)
+        self.assertFalse(result["reportsTabVisible"])
+        self.assertTrue(result["billingVisible"])
+
+    def test_con_el_plan_ilegible_no_se_ofrece_starter(self):
+        result = self._load({"plan": "free"}, "high", failReads=["users/uid-1"])
+        self._assert_sin_oferta(result)
+        self.assertFalse(result["reportsTabVisible"])
+
+    def test_con_un_pago_sin_confirmar_no_se_ofrece_pagar_otra_vez(self):
+        result = self._load(
+            {"plan": "free"}, "high", url="https://app.example/dashboard.html?checkout=success"
+        )
+        self.assertIn("aún no aparece confirmado", result["note"])
+        self._assert_sin_oferta(result)
+
+    def test_al_confirmarse_el_pago_se_abre_el_reporte(self):
+        result = self._load(
+            {"plan": "free"},
+            "high",
+            url="https://app.example/dashboard.html?checkout=success",
+            activateAtPoll=2,
+            activatedProfile={"plan": "starter", "paidAt": "2026-12-28"},
+        )
+        self._assert_sin_oferta(result)
+        self.assertTrue(result["reportsTabVisible"])
+        self.assertTrue(result["reportsUnlocked"])
+        self.assertTrue(result["planButtonVisible"])
+
+    def test_la_oferta_lleva_a_paquetes(self):
+        links = {el["id"]: el.get("href") for el in self.elements if "id" in el}
+        self.assertEqual(links["remediation-upsell"], "paquetes.html")
+        self.assertEqual(links["reportes-upsell"], "paquetes.html")
+        starter = (ROOT / "paquetes.html").read_text(encoding="utf-8").split("Starter</h2>")[1]
+        self.assertIn("$19</p>", starter.split("</article>")[0])
+
+
+class TestFavicon(unittest.TestCase):
+    def test_las_paginas_declaran_un_icono_que_existe(self):
+        pages = sorted(ROOT.glob("*.html"))
+        self.assertGreaterEqual(len(pages), 9)
+        for page in pages:
+            with self.subTest(page=page.name):
+                html = page.read_text(encoding="utf-8")
+                match = re.search(r'<link rel="icon"[^>]*href="([^"]+)"', html)
+                self.assertIsNotNone(match)
+                self.assertTrue((ROOT / match.group(1)).is_file())
 
 
 class TestPerfilAntesDeRedirigir(_FrontendCase):
