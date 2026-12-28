@@ -10,16 +10,15 @@
 <link rel="icon" type="image/svg+xml" href="logo-zonguarn.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800;900&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
 
-<!-- CDN de desarrollo. Para produccion, compilar Tailwind en el build. -->
 <script src="https://cdn.tailwindcss.com"></script>
 <script>
   tailwind.config = {
     theme: {
       extend: {
         fontFamily: {
-          sans: ['Geist', 'Inter', 'ui-sans-serif', 'system-ui', '-apple-system', 'sans-serif'],
+          sans: ['Inter', 'ui-sans-serif', 'system-ui', '-apple-system', 'sans-serif'],
           mono: ['"Geist Mono"', 'ui-monospace', 'SFMono-Regular', 'monospace'],
         },
         colors: {
@@ -31,167 +30,189 @@
           line:   '#e8e8ea',
           signal: '#ff2d2d',
         },
-        maxWidth: {
-          shell: '76rem',
-        },
+        maxWidth: { shell: '76rem' },
       },
     },
   };
 </script>
-
 <style>
-  html { -webkit-text-size-adjust: 100%; scroll-behavior: smooth; }
-  body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
-
-  .grid-bg { position: fixed; inset: 0; z-index: -10; overflow: hidden; pointer-events: none; }
-
-  .grid-bg::before {
-    content: '';
-    position: absolute;
-    inset: -80px;
-    background-image:
-      linear-gradient(to right,  rgba(9,9,11,.028) 1px, transparent 1px),
-      linear-gradient(to bottom, rgba(9,9,11,.028) 1px, transparent 1px);
-    background-size: 80px 80px;
-    animation: grid-drift 32s linear infinite;
-    -webkit-mask-image: radial-gradient(120% 70% at 50% 0%, #000 12%, transparent 72%);
-            mask-image: radial-gradient(120% 70% at 50% 0%, #000 12%, transparent 72%);
+  :root {
+    --soc-bg: #f8fafc;
+    --soc-card: #ffffff;
+    --soc-line: #e2e8f0;
+    --soc-ink: #0f172a;
+    --soc-text: #334155;
+    --soc-muted: #64748b;
+    --soc-signal: #ff2d2d;
+    --soc-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    --soc-topbar: 56px;
   }
 
-  @keyframes grid-drift { to { transform: translateY(80px); } }
+  html { -webkit-text-size-adjust: 100%; }
+  html body {
+    -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility;
+    background: var(--soc-bg); color: var(--soc-ink);
+    font-family: Inter, ui-sans-serif, system-ui, -apple-system, sans-serif;
+  }
+  .soc-shell { width: 100%; max-width: 76rem; margin: 0 auto; padding: 0 24px; }
+  @media (max-width: 640px) { .soc-shell { padding: 0 14px; } }
+
+  .soc-topbar {
+    position: sticky; top: 0; z-index: 50;
+    background: var(--soc-card); border-bottom: 1px solid var(--soc-line);
+  }
+  .soc-topbar-inner { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: var(--soc-topbar); }
+  .soc-brand {
+    display: inline-flex; align-items: center; gap: 10px; border-radius: 6px;
+    font-size: 15px; font-weight: 700; letter-spacing: -0.02em; color: var(--soc-ink); outline: none;
+  }
+  .soc-brand img { width: 24px; height: 24px; flex: none; }
+  .soc-brand:focus-visible, .soc-link:focus-visible { box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--soc-ink); }
+  .soc-link { border-radius: 4px; font-size: 13px; font-weight: 500; color: #475569; outline: none; }
+  .soc-link:hover { color: var(--soc-ink); }
+  .soc-nav { display: none; align-items: center; gap: 4px; }
+  .soc-nav .soc-link { padding: 6px 10px; border-radius: 6px; }
+  .soc-nav .soc-link:hover { background: #f1f5f9; }
+  .soc-actions { display: flex; align-items: center; gap: 8px; }
+  @media (min-width: 768px) { .soc-nav { display: flex; } }
+
+  .soc-btn {
+    display: inline-flex; align-items: center; justify-content: center;
+    height: 32px; padding: 0 12px; border-radius: 6px; border: 1px solid transparent;
+    font-size: 12.5px; font-weight: 600; outline: none;
+  }
+  .soc-btn:focus-visible { box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--soc-ink); }
+  .soc-btn-primary { background: var(--soc-signal); color: #fff; }
+  .soc-btn-primary:hover { background: #e52424; }
+  .soc-btn-ghost { background: #fff; border-color: var(--soc-line); color: var(--soc-text); }
+  .soc-btn-ghost:hover { border-color: var(--soc-ink); color: var(--soc-ink); }
+
+  .soc-card { background: var(--soc-card); border: 1px solid var(--soc-line); border-radius: 8px; }
+  .soc-eyebrow { font-family: var(--soc-mono); font-size: 10px; font-weight: 500; letter-spacing: .12em; text-transform: uppercase; color: var(--soc-muted); }
+  .soc-tag {
+    display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px;
+    border: 1px solid var(--soc-line); border-radius: 4px; background: #fff;
+    font-family: var(--soc-mono); font-size: 10px; letter-spacing: .1em; text-transform: uppercase; color: var(--soc-ink);
+  }
+  .soc-dot { width: 7px; height: 7px; border-radius: 2px; flex: none; background: var(--soc-signal); }
+  .soc-index { display: inline-grid; place-items: center; width: 26px; height: 22px; border-radius: 4px; background: var(--soc-ink); color: #fff; font-family: var(--soc-mono); font-size: 10px; }
 
   @keyframes fade-up {
-    from { opacity: 0; transform: translateY(20px); }
+    from { opacity: 0; transform: translateY(10px); }
     to   { opacity: 1; transform: none; }
   }
-
   [data-anim] { opacity: 0; }
   [data-anim].is-in {
-    animation: fade-up .8s cubic-bezier(.16, 1, .3, 1) forwards;
+    animation: fade-up .5s cubic-bezier(.16, 1, .3, 1) forwards;
     animation-delay: var(--d, 0ms);
   }
 
+  .soc-hero { padding: 40px 0 28px; }
+  .soc-hero h1 { margin-top: 14px; max-width: 42rem; font-size: clamp(1.9rem, 4vw, 2.8rem); font-weight: 800; line-height: 1.08; letter-spacing: -0.035em; }
+  .soc-lead { margin-top: 14px; max-width: 40rem; font-size: 15.5px; line-height: 1.65; color: #475569; }
+
+  .soc-section { padding: 8px 0 40px; }
+  .soc-h2 { margin-top: 8px; font-size: clamp(1.45rem, 3vw, 2rem); font-weight: 800; letter-spacing: -0.03em; }
+  .soc-copy { margin-top: 10px; font-size: 15px; line-height: 1.7; color: #475569; }
+
+  .soc-problem { padding: 22px; border-top: 3px solid var(--soc-ink); }
+  .soc-problem p:first-of-type { margin-top: 12px; font-size: 1.15rem; font-weight: 700; line-height: 1.35; letter-spacing: -0.02em; }
+  .soc-split { display: grid; gap: 16px; margin-top: 18px; }
+  @media (min-width: 800px) { .soc-split { grid-template-columns: 1fr 1fr; } }
+  .soc-panel { padding: 20px; }
+  .soc-panel p:last-child { margin-top: 14px; font-size: 14.5px; line-height: 1.6; }
+  .soc-panel.is-raw p:last-child { font-family: var(--soc-mono); font-size: 13px; color: var(--soc-ink); }
+  .soc-panel.is-biz { background: var(--soc-ink); border-color: var(--soc-ink); color: #fff; }
+  .soc-panel.is-biz .soc-eyebrow { color: #94a3b8; }
+  .soc-panel.is-biz p:last-child { font-weight: 600; }
+
+  .soc-grid { display: grid; gap: 12px; margin-top: 18px; }
+  @media (min-width: 800px) { .soc-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  .soc-feature { padding: 18px; }
+  .soc-feature h3 { margin-top: 12px; font-size: 16px; font-weight: 700; }
+  .soc-feature p { margin-top: 8px; font-size: 13.5px; line-height: 1.6; color: var(--soc-muted); }
+
+  .soc-footer { background: #fff; border-top: 1px solid var(--soc-line); padding: 32px 0 24px; }
+  .soc-footer-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 24px; }
+  .soc-footer-row p { margin-top: 12px; max-width: 30rem; font-size: 12.5px; line-height: 1.65; color: var(--soc-muted); }
+  .soc-footer ul { display: flex; flex-wrap: wrap; gap: 20px; }
+  .soc-legal { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--soc-line); font-family: var(--soc-mono); font-size: 10px; letter-spacing: .1em; text-transform: uppercase; color: var(--soc-muted); }
+
   @media (prefers-reduced-motion: reduce) {
-    .grid-bg::before { animation: none !important; }
     [data-anim] { opacity: 1 !important; }
     [data-anim].is-in { animation: none !important; }
-    html { scroll-behavior: auto !important; }
   }
 </style>
-
 <noscript>
-  <style>
-    [data-anim] { opacity: 1 !important; }
-  </style>
+  <style>[data-anim] { opacity: 1 !important; }</style>
 </noscript>
 </head>
 
-<body class="min-h-dvh bg-paper font-sans text-ink antialiased selection:bg-ink selection:text-paper">
+<body class="min-h-dvh bg-slate-50 font-sans text-slate-900 antialiased">
 
-<div class="grid-bg" aria-hidden="true"></div>
-
-<!-- ══════════════════════════  Encabezado  ══════════════════════════ -->
-<header class="sticky top-0 z-50 border-b border-line/70 bg-paper/80 backdrop-blur-xl">
-  <div class="mx-auto flex h-[72px] max-w-shell items-center justify-between px-6 lg:px-10">
-
-    <a href="index.html" class="group flex items-center gap-2.5 outline-none focus-visible:ring-4 focus-visible:ring-ink/10">
-      <img src="logo-zonguarn.svg" alt="" width="32" height="32" class="h-8 w-8 shrink-0 transition-transform group-hover:scale-105">
-      <span class="hidden text-[16px] font-bold tracking-[-0.025em] sm:inline">Zonguarn</span>
+<header class="soc-topbar">
+  <div class="soc-shell soc-topbar-inner">
+    <a href="index.html" class="soc-brand" aria-label="Zonguarn">
+      <img src="logo-zonguarn.svg" alt="" width="24" height="24">
+      <span>Zonguarn</span>
     </a>
-
-    <div class="flex items-center gap-3 md:gap-8">
-      <nav class="hidden items-center gap-9 md:flex" aria-label="Principal">
-        <a href="index.html" class="text-[14px] font-medium text-muted outline-none transition hover:text-ink">Por qué Zonguarn</a>
-        <a href="precios.html" class="text-[14px] font-medium text-muted outline-none transition hover:text-ink">Precios</a>
-      </nav>
-      <div class="flex items-center gap-1 sm:gap-3">
-        <a href="login.html" class="rounded-xl px-2 py-2 text-[13px] font-medium text-muted outline-none transition hover:text-ink focus-visible:ring-4 focus-visible:ring-ink/10 sm:px-3 sm:text-[14px]">Iniciar sesión</a>
-        <a href="registro.html" class="inline-flex h-9 shrink-0 items-center justify-center rounded-xl bg-signal px-3 text-[13px] font-semibold tracking-[-0.01em] text-white shadow-[0_8px_24px_-10px_rgba(255,45,45,0.65)] outline-none transition hover:bg-signal/90 focus-visible:ring-4 focus-visible:ring-signal/25 active:scale-[0.99] sm:h-10 sm:px-4 sm:text-[14px]">Crear cuenta</a>
-      </div>
+    <nav class="soc-nav" aria-label="Principal">
+      <a href="index.html" class="soc-link">Por qué Zonguarn</a>
+      <a href="precios.html" class="soc-link">Precios</a>
+    </nav>
+    <div class="soc-actions">
+      <a href="login.html" class="soc-btn soc-btn-ghost">Iniciar sesión</a>
+      <a href="registro.html" class="soc-btn soc-btn-primary">Crear cuenta</a>
     </div>
   </div>
 </header>
 
 <main>
-
-  <!-- ───────────────  Hero  ─────────────── -->
-  <div class="mx-auto max-w-shell px-6 lg:px-10">
-    <div class="flex flex-col items-center py-24 text-center sm:py-32 lg:py-40">
-
-      <p data-anim style="--d:0ms"
-         class="mb-10 inline-flex items-center gap-2.5 rounded-full bg-canvas px-4 py-2 font-mono text-[10px] uppercase tracking-[0.16em] text-muted">
-        Acerca de
-      </p>
-
-      <h1 data-anim style="--d:70ms"
-          class="max-w-5xl text-balance text-[2.75rem] font-extrabold leading-[0.96] tracking-[-0.05em] sm:text-[4.5rem] lg:text-[5.5rem]">
-        Ciberseguridad que habla el idioma de tu negocio.
-      </h1>
-
-      <p data-anim style="--d:150ms"
-         class="mt-9 max-w-2xl text-pretty text-[17px] leading-[1.7] text-muted sm:text-[19px]">
-        Nuestra misión es eliminar el ruido técnico y entregar certeza accionable
-        para que directores y gerentes puedan proteger sus empresas sin ser expertos
-        en código.
-      </p>
-    </div>
+  <div class="soc-shell soc-hero">
+    <p data-anim style="--d:0ms" class="soc-tag">
+      <span class="soc-dot" aria-hidden="true"></span>
+      Acerca de
+    </p>
+    <h1 data-anim style="--d:70ms">Ciberseguridad que habla el idioma de tu negocio.</h1>
+    <p data-anim style="--d:150ms" class="soc-lead">
+      Nuestra misión es eliminar el ruido técnico y entregar certeza accionable
+      para que directores y gerentes puedan proteger sus empresas sin ser expertos
+      en código.
+    </p>
   </div>
 
-  <!-- ───────────────  El problema  ─────────────── -->
-  <div class="bg-ink text-paper">
-    <div class="mx-auto max-w-shell px-6 py-24 sm:py-32 lg:px-10 lg:py-40">
-      <div data-anim style="--d:80ms" class="grid gap-12 lg:grid-cols-12 lg:gap-16 lg:items-end">
-        <p class="font-mono text-[10px] uppercase tracking-[0.22em] text-white/40 lg:col-span-12">
-          El problema
-        </p>
-
-        <p class="text-balance text-[2.15rem] font-extrabold leading-[1.05] tracking-[-0.045em] sm:text-[3.25rem] lg:col-span-7">
-          El 68% de las brechas de datos en PyMEs ocurren por configuraciones olvidadas, no por hackers sofisticados.
-        </p>
-
-        <p class="text-pretty text-[16px] leading-[1.75] text-white/60 sm:text-[17px] lg:col-span-5">
-          Un certificado vencido, un puerto de base de datos expuesto o un subdominio
-          abandonado son la puerta de entrada perfecta. El problema no es la falta de
-          herramientas, es la sobrecarga de información que paraliza la toma de decisiones.
-        </p>
-      </div>
-    </div>
+  <div class="soc-shell soc-section">
+    <article data-anim style="--d:80ms" class="soc-card soc-problem">
+      <p class="soc-eyebrow">El problema</p>
+      <p>El 68% de las brechas de datos en PyMEs ocurren por configuraciones olvidadas, no por hackers sofisticados.</p>
+      <p class="soc-copy">
+        Un certificado vencido, un puerto de base de datos expuesto o un subdominio
+        abandonado son la puerta de entrada perfecta. El problema no es la falta de
+        herramientas, es la sobrecarga de información que paraliza la toma de decisiones.
+      </p>
+    </article>
   </div>
 
-  <!-- ───────────────  La solución  ─────────────── -->
-  <div class="mx-auto max-w-shell px-6 py-24 sm:py-32 lg:px-10 lg:py-40">
+  <div class="soc-shell soc-section">
     <div data-anim style="--d:80ms">
-      <div class="flex items-center gap-3.5">
-        <span class="h-px w-9 bg-ink/25" aria-hidden="true"></span>
-        <p class="font-mono text-[10px] uppercase tracking-[0.22em] text-muted">La solución</p>
-      </div>
-
-      <div class="mt-8 grid gap-10 lg:grid-cols-12 lg:gap-16">
-        <h2 class="text-balance text-[2.25rem] font-extrabold leading-[1.02] tracking-[-0.05em] sm:text-[3.25rem] lg:col-span-6 lg:text-[3.75rem]">
-          Del código crudo a la junta directiva.
-        </h2>
-
-        <p class="text-pretty text-[17px] leading-[1.7] text-muted lg:col-span-6 lg:pt-3">
-          Zonguarn audita su infraestructura pública utilizando reglas técnicas
-          deterministas y mapea los resultados contra estándares internacionales
-          (OWASP, NIST). Luego, nuestra capa de Inteligencia Artificial traduce
-          esos hallazgos.
-        </p>
-      </div>
+      <p class="soc-eyebrow">La solución</p>
+      <h2 class="soc-h2">Del código crudo a la junta directiva.</h2>
+      <p class="soc-copy">
+        Zonguarn audita su infraestructura pública utilizando reglas técnicas
+        deterministas y mapea los resultados contra estándares internacionales
+        (OWASP, NIST). Luego, nuestra capa de Inteligencia Artificial traduce
+        esos hallazgos.
+      </p>
     </div>
 
-    <div data-anim style="--d:160ms" class="mt-16 grid gap-4 lg:grid-cols-2">
-
-      <article class="rounded-3xl bg-canvas p-8 sm:p-10">
-        <p class="font-mono text-[10px] uppercase tracking-[0.16em] text-faint">Lo que ven los técnicos</p>
-        <p class="mt-8 font-mono text-[14px] leading-relaxed text-ink sm:text-[15px]">
-          Puerto 3306 TCP abierto. Riesgo de CVE-2023-XXXX.
-        </p>
+    <div data-anim style="--d:160ms" class="soc-split">
+      <article class="soc-card soc-panel is-raw">
+        <p class="soc-eyebrow">Lo que ven los técnicos</p>
+        <p>Puerto 3306 TCP abierto. Riesgo de CVE-2023-XXXX.</p>
       </article>
-
-      <article class="rounded-3xl bg-ink p-8 text-paper sm:p-10">
-        <p class="font-mono text-[10px] uppercase tracking-[0.16em] text-white/45">Lo que Zonguarn le entrega a usted</p>
-        <p class="mt-8 text-[17px] font-semibold leading-snug tracking-[-0.025em] sm:text-[19px]">
+      <article class="soc-card soc-panel is-biz">
+        <p class="soc-eyebrow">Lo que Zonguarn le entrega a usted</p>
+        <p>
           Riesgo Crítico: Su base de datos está expuesta al público, violando controles
           de OWASP. Solicite a su equipo bloquear el acceso externo inmediatamente.
         </p>
@@ -199,80 +220,53 @@
     </div>
   </div>
 
-  <!-- ───────────────  Filosofía  ─────────────── -->
-  <div class="mx-auto max-w-shell px-6 pb-24 sm:pb-32 lg:px-10 lg:pb-40">
+  <div class="soc-shell soc-section">
     <div data-anim style="--d:80ms">
-      <div class="flex items-center gap-3.5">
-        <span class="h-px w-9 bg-ink/25" aria-hidden="true"></span>
-        <p class="font-mono text-[10px] uppercase tracking-[0.22em] text-muted">Nuestra filosofía</p>
-      </div>
+      <p class="soc-eyebrow">Nuestra filosofía</p>
     </div>
-
-    <div data-anim style="--d:160ms" class="mt-14 grid gap-4 md:grid-cols-3">
-      <div class="rounded-3xl bg-canvas p-8 sm:p-10">
-        <p class="font-mono text-[11px] tracking-[0.1em] text-faint">01</p>
-        <h3 class="mt-7 text-[21px] font-bold tracking-[-0.035em]">Cero ruido</h3>
-        <p class="mt-4 text-[15px] leading-[1.7] text-muted">
-          Sin falsos positivos. Si no es un riesgo comprobado, no lo reportamos.
-        </p>
-      </div>
-
-      <div class="rounded-3xl bg-canvas p-8 sm:p-10">
-        <p class="font-mono text-[11px] tracking-[0.1em] text-faint">02</p>
-        <h3 class="mt-7 text-[21px] font-bold tracking-[-0.035em]">Evidencia auditable</h3>
-        <p class="mt-4 text-[15px] leading-[1.7] text-muted">
-          Cada hallazgo incluye los datos duros para que su equipo técnico trabaje
-          de inmediato.
-        </p>
-      </div>
-
-      <div class="rounded-3xl bg-canvas p-8 sm:p-10">
-        <p class="font-mono text-[11px] tracking-[0.1em] text-faint">03</p>
-        <h3 class="mt-7 text-[21px] font-bold tracking-[-0.035em]">Sin fricción</h3>
-        <p class="mt-4 text-[15px] leading-[1.7] text-muted">
-          Cero instalaciones, cero agentes en sus servidores. Solo necesita su dominio.
-        </p>
-      </div>
+    <div data-anim style="--d:160ms" class="soc-grid">
+      <article class="soc-card soc-feature">
+        <span class="soc-index">01</span>
+        <h3>Cero ruido</h3>
+        <p>Sin falsos positivos. Si no es un riesgo comprobado, no lo reportamos.</p>
+      </article>
+      <article class="soc-card soc-feature">
+        <span class="soc-index">02</span>
+        <h3>Evidencia auditable</h3>
+        <p>Cada hallazgo incluye los datos duros para que su equipo técnico trabaje de inmediato.</p>
+      </article>
+      <article class="soc-card soc-feature">
+        <span class="soc-index">03</span>
+        <h3>Sin fricción</h3>
+        <p>Cero instalaciones, cero agentes en sus servidores. Solo necesita su dominio.</p>
+      </article>
     </div>
   </div>
-
 </main>
 
-<footer class="border-t border-line bg-paper">
-  <div class="mx-auto max-w-shell px-6 pt-16 pb-10 lg:px-10 lg:pt-20">
-
-    <div class="grid gap-12 lg:grid-cols-12 lg:gap-16">
-
-      <div class="lg:col-span-7">
-        <a href="index.html" class="inline-flex items-center gap-2.5 outline-none transition hover:opacity-80 focus-visible:ring-4 focus-visible:ring-ink/10">
-          <img src="logo-zonguarn.svg" alt="" width="32" height="32" class="h-8 w-8 shrink-0">
-          <span class="text-[16px] font-bold tracking-[-0.025em]">Zonguarn</span>
+<footer class="soc-footer">
+  <div class="soc-shell">
+    <div class="soc-footer-row">
+      <div>
+        <a href="index.html" class="soc-brand">
+          <img src="logo-zonguarn.svg" alt="" width="24" height="24">
+          <span>Zonguarn</span>
         </a>
-        <p class="mt-5 max-w-md text-[13px] leading-[1.75] text-muted">
+        <p>
           Zonguarn analiza únicamente información expuesta públicamente en internet. Los
           hallazgos provienen de reglas técnicas deterministas; la capa de IA solo los
           traduce a lenguaje de negocio y nunca diagnostica por su cuenta.
         </p>
       </div>
-
-      <nav aria-label="Legal" class="lg:col-span-5 lg:justify-self-end">
-        <ul class="flex flex-col gap-3 sm:flex-row sm:gap-8 lg:flex-col lg:items-end lg:gap-3">
-          <li>
-            <a href="acerca-de.html" aria-current="page" class="text-[14px] font-medium text-ink outline-none">Acerca de</a>
-          </li>
-          <li>
-            <a href="privacidad.html" class="text-[14px] font-medium text-muted outline-none transition hover:text-ink focus-visible:ring-4 focus-visible:ring-ink/10">Privacidad</a>
-          </li>
-          <li>
-            <a href="terminos.html" class="text-[14px] font-medium text-muted outline-none transition hover:text-ink focus-visible:ring-4 focus-visible:ring-ink/10">Términos</a>
-          </li>
+      <nav aria-label="Legal">
+        <ul>
+          <li><a href="acerca-de.html" aria-current="page" class="soc-link">Acerca de</a></li>
+          <li><a href="privacidad.html" class="soc-link">Privacidad</a></li>
+          <li><a href="terminos.html" class="soc-link">Términos</a></li>
         </ul>
       </nav>
     </div>
-
-    <p class="mt-16 border-t border-line pt-8 font-mono text-[11px] uppercase tracking-[0.14em] text-faint">
-      © 2026 Zonguarn. Todos los derechos reservados.
-    </p>
+    <p class="soc-legal">© 2026 Zonguarn. Todos los derechos reservados.</p>
   </div>
 </footer>
 

@@ -10,16 +10,15 @@
 <link rel="icon" type="image/svg+xml" href="logo-zonguarn.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800;900&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
 
-<!-- CDN de desarrollo. Para produccion, compilar Tailwind en el build. -->
 <script src="https://cdn.tailwindcss.com"></script>
 <script>
   tailwind.config = {
     theme: {
       extend: {
         fontFamily: {
-          sans: ['Geist', 'Inter', 'ui-sans-serif', 'system-ui', '-apple-system', 'sans-serif'],
+          sans: ['Inter', 'ui-sans-serif', 'system-ui', '-apple-system', 'sans-serif'],
           mono: ['"Geist Mono"', 'ui-monospace', 'SFMono-Regular', 'monospace'],
         },
         colors: {
@@ -31,90 +30,159 @@
           line:   '#e8e8ea',
           signal: '#ff2d2d',
         },
-        maxWidth: {
-          shell: '76rem',
-        },
+        maxWidth: { shell: '76rem' },
       },
     },
   };
 </script>
-
 <style>
-  html { -webkit-text-size-adjust: 100%; scroll-behavior: smooth; }
-  body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
-
-  /* ── Cuadricula de fondo ──────────────────────────────────────────────
-     La misma que en index.html: se insinua, no se dibuja. El desplazamiento
-     es de exactamente una celda, asi que el bucle es continuo. */
-  .grid-bg { position: fixed; inset: 0; z-index: -10; overflow: hidden; pointer-events: none; }
-
-  .grid-bg::before {
-    content: '';
-    position: absolute;
-    inset: -80px;
-    background-image:
-      linear-gradient(to right,  rgba(9,9,11,.028) 1px, transparent 1px),
-      linear-gradient(to bottom, rgba(9,9,11,.028) 1px, transparent 1px);
-    background-size: 80px 80px;
-    animation: grid-drift 32s linear infinite;
-    -webkit-mask-image: radial-gradient(120% 70% at 50% 0%, #000 12%, transparent 72%);
-            mask-image: radial-gradient(120% 70% at 50% 0%, #000 12%, transparent 72%);
+  :root {
+    --soc-bg: #f8fafc;
+    --soc-card: #ffffff;
+    --soc-line: #e2e8f0;
+    --soc-line-soft: #eef2f6;
+    --soc-ink: #0f172a;
+    --soc-text: #334155;
+    --soc-muted: #64748b;
+    --soc-signal: #ff2d2d;
+    --soc-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    --soc-topbar: 56px;
   }
 
-  @keyframes grid-drift { to { transform: translateY(80px); } }
+  html { -webkit-text-size-adjust: 100%; scroll-behavior: smooth; }
+  html body {
+    -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility;
+    background: var(--soc-bg); color: var(--soc-ink);
+    font-family: Inter, ui-sans-serif, system-ui, -apple-system, sans-serif;
+  }
+  .soc-shell { width: 100%; max-width: 76rem; margin: 0 auto; padding: 0 24px; }
+  @media (max-width: 640px) { .soc-shell { padding: 0 14px; } }
+
+  .soc-topbar {
+    position: sticky; top: 0; z-index: 50;
+    background: var(--soc-card); border-bottom: 1px solid var(--soc-line);
+  }
+  .soc-topbar-inner { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: var(--soc-topbar); }
+  .soc-brand {
+    display: inline-flex; align-items: center; gap: 10px; border-radius: 6px;
+    font-size: 15px; font-weight: 700; letter-spacing: -0.02em; color: var(--soc-ink); outline: none;
+  }
+  .soc-brand img { width: 24px; height: 24px; flex: none; }
+  .soc-brand:focus-visible, .soc-link:focus-visible { box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--soc-ink); }
+  .soc-link { border-radius: 4px; font-size: 13px; font-weight: 500; color: #475569; outline: none; transition: color .15s; }
+  .soc-link:hover { color: var(--soc-ink); }
+  .soc-nav { display: none; align-items: center; gap: 4px; }
+  .soc-nav .soc-link { padding: 6px 10px; border-radius: 6px; }
+  .soc-nav .soc-link:hover { background: #f1f5f9; }
+  .soc-nav .soc-link[aria-current="page"] { color: var(--soc-ink); background: #f1f5f9; }
+  .soc-actions { display: flex; align-items: center; gap: 8px; }
+  @media (min-width: 768px) { .soc-nav { display: flex; } }
+  @media (max-width: 420px) {
+    .soc-topbar .soc-brand span { display: none; }
+    .soc-actions { gap: 6px; }
+    .soc-actions .soc-btn-sm { padding: 0 9px; }
+  }
+
+  .soc-btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    height: 36px; padding: 0 14px; border-radius: 6px; border: 1px solid transparent;
+    font-size: 13px; font-weight: 600; line-height: 1.3; white-space: nowrap; outline: none; cursor: pointer;
+    transition: background-color .15s, border-color .15s, color .15s;
+  }
+  .soc-btn:focus-visible { box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--soc-ink); }
+  .soc-btn-sm { height: 32px; padding: 0 12px; font-size: 12.5px; }
+  .soc-btn-lg { height: 44px; padding: 0 20px; font-size: 14px; }
+  .soc-btn-primary { background: var(--soc-signal); color: #fff; }
+  .soc-btn-primary:hover { background: #e52424; }
+  .soc-btn-ghost { background: #fff; border-color: var(--soc-line); color: var(--soc-text); }
+  .soc-btn-ghost:hover { border-color: var(--soc-ink); color: var(--soc-ink); }
+  .soc-btn-dark { background: var(--soc-ink); color: #fff; }
+  .soc-btn-dark:hover { background: #1e293b; }
+
+  .soc-card { background: var(--soc-card); border: 1px solid var(--soc-line); border-radius: 8px; }
+  .soc-eyebrow { font-family: var(--soc-mono); font-size: 10px; font-weight: 500; letter-spacing: .12em; text-transform: uppercase; color: var(--soc-muted); }
+  .soc-tag {
+    display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px;
+    border: 1px solid var(--soc-line); border-radius: 4px; background: #fff;
+    font-family: var(--soc-mono); font-size: 10px; letter-spacing: .1em; text-transform: uppercase; color: var(--soc-ink);
+  }
+  .soc-dot { width: 7px; height: 7px; border-radius: 2px; flex: none; background: var(--soc-ink); }
 
   @keyframes fade-up {
-    from { opacity: 0; transform: translateY(20px); }
+    from { opacity: 0; transform: translateY(10px); }
     to   { opacity: 1; transform: none; }
   }
-
   [data-anim] { opacity: 0; }
   [data-anim].is-in {
-    animation: fade-up .8s cubic-bezier(.16, 1, .3, 1) forwards;
+    animation: fade-up .5s cubic-bezier(.16, 1, .3, 1) forwards;
     animation-delay: var(--d, 0ms);
   }
 
-  /* ── Acordeón de preguntas ─────────────────────────────────────────── */
-  .faq-item summary { list-style: none; }
+  .soc-hero { padding: 40px 0 28px; }
+  .soc-hero h1 { margin-top: 14px; max-width: 40rem; font-size: clamp(1.9rem, 4vw, 2.8rem); font-weight: 800; line-height: 1.08; letter-spacing: -0.035em; }
+  .soc-lead { margin-top: 14px; max-width: 40rem; font-size: 15.5px; line-height: 1.65; color: #475569; }
+  .soc-agency { margin-top: 8px; font-size: 13.5px; color: var(--soc-muted); }
+
+  .soc-plans { display: grid; gap: 16px; padding-bottom: 48px; }
+  @media (min-width: 960px) { .soc-plans { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  .soc-plan { display: flex; flex-direction: column; overflow: hidden; min-width: 0; }
+  .soc-plan.is-once { border-style: dashed; border-color: #cbd5e1; }
+  .soc-plan.is-featured { border: 2px solid var(--soc-ink); box-shadow: 0 18px 40px -24px rgba(15, 23, 42, .45); }
+  .soc-plan-bar {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 38px;
+    padding: 8px 20px; border-bottom: 1px solid var(--soc-line); background: var(--soc-bg);
+  }
+  .soc-plan.is-featured .soc-plan-bar { background: var(--soc-ink); border-bottom-color: var(--soc-ink); }
+  .soc-plan.is-featured .soc-plan-bar .soc-eyebrow { color: #cbd5e1; }
+  .soc-reco { padding: 3px 7px; border-radius: 4px; background: var(--soc-signal); color: #fff; font-family: var(--soc-mono); font-size: 10px; font-weight: 500; letter-spacing: .1em; text-transform: uppercase; }
+  .soc-plan-body { display: flex; flex-direction: column; flex: 1; padding: 20px; }
+  .soc-plan h2 { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; }
+  .soc-plan-desc { margin-top: 6px; min-height: 42px; font-size: 13.5px; line-height: 1.55; color: #475569; }
+  .soc-price-row { display: flex; align-items: baseline; gap: 8px; margin-top: 18px; }
+  .soc-price-old { font-family: var(--soc-mono); font-size: 16px; color: #94a3b8; text-decoration: line-through; }
+  .soc-price { font-family: var(--soc-mono); font-size: 40px; font-weight: 500; line-height: 1; letter-spacing: -0.04em; color: var(--soc-ink); font-variant-numeric: tabular-nums; }
+  .soc-period { font-family: var(--soc-mono); font-size: 13px; color: var(--soc-muted); }
+  .soc-billing { margin-top: 14px; padding: 8px 10px; border: 1px solid var(--soc-line); border-radius: 6px; background: var(--soc-bg); font-size: 12.5px; line-height: 1.45; color: var(--soc-text); }
+  .soc-billing strong { font-weight: 600; color: var(--soc-ink); }
+  .soc-guarantee { margin-top: 10px; font-size: 12.5px; line-height: 1.5; color: var(--soc-muted); }
+  .soc-plan ul { flex: 1; margin: 18px 0 16px; padding: 16px 0 0; list-style: none; border-top: 1px solid var(--soc-line); display: flex; flex-direction: column; gap: 10px; }
+  .soc-plan li { position: relative; padding-left: 24px; font-size: 13.5px; line-height: 1.45; color: var(--soc-text); }
+  .soc-plan li::before { content: ""; position: absolute; left: 4px; top: 3px; width: 6px; height: 10px; border: solid var(--soc-ink); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+  .soc-plan.is-featured li::before { border-color: var(--soc-signal); }
+  .soc-roi { margin: 0 0 16px; font-size: 12.5px; line-height: 1.5; color: var(--soc-muted); }
+  .soc-plan .soc-btn { width: 100%; }
+  .soc-plan .soc-btn-ghost { border-color: var(--soc-ink); color: var(--soc-ink); }
+  .soc-plan .soc-btn-ghost:hover { background: var(--soc-ink); color: #fff; }
+  #pricing-note { margin: 0 0 48px; text-align: center; font-family: var(--soc-mono); font-size: 10px; letter-spacing: .12em; text-transform: uppercase; color: var(--soc-muted); }
+
+  #facturacion { scroll-margin-top: 72px; padding-bottom: 56px; }
+  .soc-h2 { margin-top: 8px; font-size: clamp(1.5rem, 3vw, 2rem); font-weight: 800; letter-spacing: -0.03em; }
+  .soc-faq { margin-top: 20px; overflow: hidden; }
+  .faq-item + .faq-item { border-top: 1px solid var(--soc-line); }
+  .faq-item summary { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 16px 18px; cursor: pointer; list-style: none; outline: none; font-size: 15px; font-weight: 600; line-height: 1.4; color: var(--soc-ink); }
+  .faq-item summary:hover { background: var(--soc-bg); }
+  .faq-item summary:focus-visible { box-shadow: inset 0 0 0 2px var(--soc-ink); }
   .faq-item summary::-webkit-details-marker { display: none; }
   .faq-item summary::marker { content: ''; }
+  .faq-item p { max-width: 46rem; padding: 0 18px 18px; font-size: 14px; line-height: 1.7; color: #475569; }
+  .faq-plus { position: relative; display: block; flex: none; width: 12px; height: 12px; color: var(--soc-muted); }
+  .faq-plus::before, .faq-plus::after { content: ''; position: absolute; inset: 50% 0 auto; height: 1.5px; background: currentColor; transform: translateY(-50%); }
+  .faq-plus::after { transform: translateY(-50%) rotate(90deg); transition: transform .2s ease; }
+  .faq-item[open] .faq-plus::after { transform: translateY(-50%) rotate(90deg) scaleX(0); }
 
-  .faq-plus {
-    position: relative;
-    display: block;
-    flex: none;
-    width: 14px;
-    height: 14px;
-  }
-
-  .faq-plus::before,
-  .faq-plus::after {
-    content: '';
-    position: absolute;
-    inset: 50% 0 auto;
-    height: 1.5px;
-    background: currentColor;
-    transform: translateY(-50%);
-  }
-
-  .faq-plus::after {
-    transform: translateY(-50%) rotate(90deg);
-    transition: transform .28s cubic-bezier(.16, 1, .3, 1), opacity .28s ease;
-  }
-
-  .faq-item[open] .faq-plus::after {
-    transform: translateY(-50%) rotate(90deg) scaleX(0);
-  }
+  .soc-footer { background: #fff; border-top: 1px solid var(--soc-line); padding: 32px 0 24px; }
+  .soc-footer-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 24px; }
+  .soc-footer-row p { margin-top: 12px; max-width: 30rem; font-size: 12.5px; line-height: 1.65; color: var(--soc-muted); }
+  .soc-footer ul { display: flex; flex-wrap: wrap; gap: 20px; }
+  .soc-legal { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--soc-line); font-family: var(--soc-mono); font-size: 10px; letter-spacing: .1em; text-transform: uppercase; color: var(--soc-muted); }
 
   @media (prefers-reduced-motion: reduce) {
-    .grid-bg::before { animation: none !important; }
     [data-anim] { opacity: 1 !important; }
     [data-anim].is-in { animation: none !important; }
     .faq-plus::after { transition: none !important; }
     html { scroll-behavior: auto !important; }
   }
 </style>
-
 <noscript>
   <style>
     [data-anim] { opacity: 1 !important; }
@@ -122,265 +190,156 @@
 </noscript>
 </head>
 
-<body class="min-h-dvh bg-paper font-sans text-ink antialiased selection:bg-ink selection:text-paper">
+<body class="min-h-dvh bg-slate-50 font-sans text-slate-900 antialiased">
 
-<div class="grid-bg" aria-hidden="true"></div>
-
-<!-- ══════════════════════════  Encabezado  ══════════════════════════ -->
-<header class="sticky top-0 z-50 border-b border-line/70 bg-paper/80 backdrop-blur-xl">
-  <div class="mx-auto flex h-[72px] max-w-shell items-center justify-between px-6 lg:px-10">
-
-    <a href="index.html" class="group flex items-center gap-2.5 outline-none focus-visible:ring-4 focus-visible:ring-ink/10">
-      <img src="logo-zonguarn.svg" alt="" width="32" height="32" class="h-8 w-8 shrink-0 transition-transform group-hover:scale-105">
-      <span class="hidden text-[16px] font-bold tracking-[-0.025em] sm:inline">Zonguarn</span>
+<header class="soc-topbar">
+  <div class="soc-shell soc-topbar-inner">
+    <a href="index.html" class="soc-brand" aria-label="Zonguarn">
+      <img src="logo-zonguarn.svg" alt="" width="24" height="24">
+      <span>Zonguarn</span>
     </a>
-
-    <div class="flex items-center gap-3 md:gap-8">
-      <nav class="hidden items-center gap-9 md:flex" aria-label="Principal">
-        <a href="index.html" class="text-[14px] font-medium text-muted outline-none transition hover:text-ink">Por qué Zonguarn</a>
-        <a href="precios.html" aria-current="page" class="text-[14px] font-medium text-ink outline-none">Precios</a>
-      </nav>
-      <div class="flex items-center gap-1 sm:gap-3">
-        <a href="login.html" class="rounded-xl px-2 py-2 text-[13px] font-medium text-muted outline-none transition hover:text-ink focus-visible:ring-4 focus-visible:ring-ink/10 sm:px-3 sm:text-[14px]">Iniciar sesión</a>
-        <a href="registro.html" class="inline-flex h-9 shrink-0 items-center justify-center rounded-xl bg-signal px-3 text-[13px] font-semibold tracking-[-0.01em] text-white shadow-[0_8px_24px_-10px_rgba(255,45,45,0.65)] outline-none transition hover:bg-signal/90 focus-visible:ring-4 focus-visible:ring-signal/25 active:scale-[0.99] sm:h-10 sm:px-4 sm:text-[14px]">Crear cuenta</a>
-      </div>
+    <nav class="soc-nav" aria-label="Principal">
+      <a href="index.html" class="soc-link">Por qué Zonguarn</a>
+      <a href="precios.html" aria-current="page" class="soc-link">Precios</a>
+    </nav>
+    <div class="soc-actions">
+      <a href="login.html" class="soc-btn soc-btn-sm soc-btn-ghost">Iniciar sesión</a>
+      <a href="registro.html" class="soc-btn soc-btn-sm soc-btn-primary">Crear cuenta</a>
     </div>
   </div>
 </header>
 
 <main>
-
-  <!-- ───────────────  Hero  ─────────────── -->
-  <div class="mx-auto max-w-shell px-6 lg:px-10">
-    <div class="flex flex-col items-center py-24 text-center sm:py-32">
-
-      <p data-anim style="--d:0ms"
-         class="mb-10 inline-flex items-center gap-2.5 rounded-full bg-canvas px-4 py-2 font-mono text-[10px] uppercase tracking-[0.16em] text-muted">
-        Precios
-      </p>
-
-      <h1 data-anim style="--d:70ms"
-          class="max-w-4xl text-balance text-[2.75rem] font-extrabold leading-[0.96] tracking-[-0.05em] sm:text-[4.5rem]">
-        Certeza a la medida de tu negocio.
-      </h1>
-
-      <p data-anim style="--d:150ms"
-         class="mt-8 max-w-2xl text-pretty text-[17px] leading-[1.7] text-muted sm:text-[19px]">
-        Escribe tu dominio y ve en menos de un minuto qué tienes expuesto en internet.
-        Gratis, 100% pasivo y sin instalar nada.
-      </p>
-      <p data-anim style="--d:180ms" class="mt-4 max-w-2xl text-pretty text-[15px] leading-[1.6] text-muted">
-        ¿Atiendes clientes? Entrégales este reporte con tu logo.
-      </p>
-    </div>
+  <div class="soc-shell soc-hero">
+    <p data-anim style="--d:0ms" class="soc-tag">
+      <span class="soc-dot" style="background: var(--soc-signal)" aria-hidden="true"></span>
+      Precios
+    </p>
+    <h1 data-anim style="--d:70ms">Certeza a la medida de tu negocio.</h1>
+    <p data-anim style="--d:150ms" class="soc-lead">
+      Escribe tu dominio y ve en menos de un minuto qué tienes expuesto en internet.
+      Gratis, 100% pasivo y sin instalar nada.
+    </p>
+    <p data-anim style="--d:180ms" class="soc-agency">
+      ¿Atiendes clientes? Entrégales este reporte con tu logo.
+    </p>
   </div>
 
-  <!-- ───────────────  Planes  ─────────────── -->
-  <div class="mx-auto max-w-shell px-6 pb-24 lg:px-10 lg:pb-32">
-    <div data-anim style="--d:200ms" class="grid items-stretch gap-5 lg:grid-cols-3">
-
-      <!-- Starter / Express -->
-      <article class="flex flex-col rounded-3xl bg-canvas p-8 sm:p-10">
-        <p class="font-mono text-[10px] uppercase tracking-[0.18em] text-faint">Express</p>
-        <h2 class="mt-3 text-[26px] font-bold tracking-[-0.04em]">Starter</h2>
-        <p class="mt-3 text-[15px] leading-relaxed text-muted">
-          PDF ejecutivo + Plan de Acción IA para 1 dominio. Pago único.
-        </p>
-
-        <p class="mt-10 flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <span class="text-[22px] font-medium tabular-nums text-faint line-through decoration-faint/80">$29</span>
-          <span class="text-[48px] font-extrabold leading-none tracking-[-0.055em] tabular-nums">$19</span>
-          <span class="font-mono text-[11px] uppercase tracking-[0.14em] text-faint">USD</span>
-        </p>
-
-        <p class="mt-5 inline-flex w-fit rounded-full bg-paper px-3 py-1.5 font-mono text-[9px] uppercase tracking-[0.16em] text-muted">
-          Pago único · Oferta de lanzamiento
-        </p>
-        <p class="mt-3 text-[13px] leading-relaxed text-muted">
-          Garantía de 7 días: si el reporte no te sirve, te devolvemos el pago.
-        </p>
-
-        <ul class="mt-10 flex-1 space-y-4 border-t border-line pt-10 text-[15px] leading-relaxed">
-          <li class="flex gap-3.5">
-            <svg viewBox="0 0 20 20" class="mt-[3px] h-4 w-4 shrink-0 text-ink" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M16.7 5.3a1 1 0 0 1 0 1.4l-7.5 7.5a1 1 0 0 1-1.4 0L3.3 9.7a1 1 0 0 1 1.4-1.4l3.8 3.8 6.8-6.8a1 1 0 0 1 1.4 0z" clip-rule="evenodd"/></svg>
-            1 dominio (análisis puntual)
-          </li>
-          <li class="flex gap-3.5">
-            <svg viewBox="0 0 20 20" class="mt-[3px] h-4 w-4 shrink-0 text-ink" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M16.7 5.3a1 1 0 0 1 0 1.4l-7.5 7.5a1 1 0 0 1-1.4 0L3.3 9.7a1 1 0 0 1 1.4-1.4l3.8 3.8 6.8-6.8a1 1 0 0 1 1.4 0z" clip-rule="evenodd"/></svg>
-            PDF ejecutivo
-          </li>
-          <li class="flex gap-3.5">
-            <svg viewBox="0 0 20 20" class="mt-[3px] h-4 w-4 shrink-0 text-ink" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M16.7 5.3a1 1 0 0 1 0 1.4l-7.5 7.5a1 1 0 0 1-1.4 0L3.3 9.7a1 1 0 0 1 1.4-1.4l3.8 3.8 6.8-6.8a1 1 0 0 1 1.4 0z" clip-rule="evenodd"/></svg>
-            Plan de Acción IA
-          </li>
-          <li class="flex gap-3.5">
-            <svg viewBox="0 0 20 20" class="mt-[3px] h-4 w-4 shrink-0 text-ink" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M16.7 5.3a1 1 0 0 1 0 1.4l-7.5 7.5a1 1 0 0 1-1.4 0L3.3 9.7a1 1 0 0 1 1.4-1.4l3.8 3.8 6.8-6.8a1 1 0 0 1 1.4 0z" clip-rule="evenodd"/></svg>
-            Cada hallazgo respaldado con evidencia técnica
-          </li>
-          <li class="flex gap-3.5">
-            <svg viewBox="0 0 20 20" class="mt-[3px] h-4 w-4 shrink-0 text-ink" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M16.7 5.3a1 1 0 0 1 0 1.4l-7.5 7.5a1 1 0 0 1-1.4 0L3.3 9.7a1 1 0 0 1 1.4-1.4l3.8 3.8 6.8-6.8a1 1 0 0 1 1.4 0z" clip-rule="evenodd"/></svg>
-            Entrega inmediata
-          </li>
-        </ul>
-
-        <a id="starter-cta" href="registro.html?next=paquetes.html"
-          class="mt-auto flex w-full items-center justify-center rounded-2xl border border-ink bg-paper px-5 py-4 text-[15px] font-semibold tracking-[-0.01em] outline-none transition hover:bg-ink hover:text-paper focus-visible:ring-4 focus-visible:ring-ink/20 active:scale-[0.99]">
-          Comprar Starter
-        </a>
+  <div class="soc-shell">
+    <div data-anim style="--d:200ms" class="soc-plans">
+      <article class="soc-card soc-plan is-once">
+        <div class="soc-plan-bar"><p class="soc-eyebrow">Express · Pago único</p></div>
+        <div class="soc-plan-body">
+          <h2>Starter</h2>
+          <p class="soc-plan-desc">PDF ejecutivo + Plan de Acción IA para 1 dominio. Pago único.</p>
+          <p class="soc-price-row">
+            <span class="soc-price-old">$29</span>
+            <span class="soc-price">$19</span>
+            <span class="soc-period">USD</span>
+          </p>
+          <p class="soc-billing"><strong>Pago único.</strong> Oferta de lanzamiento. Sin cargos recurrentes.</p>
+          <p class="soc-guarantee">Garantía de 7 días: si el reporte no te sirve, te devolvemos el pago.</p>
+          <ul>
+            <li>1 dominio (análisis puntual)</li>
+            <li>PDF ejecutivo</li>
+            <li>Plan de Acción IA</li>
+            <li>Cada hallazgo respaldado con evidencia técnica</li>
+            <li>Entrega inmediata</li>
+          </ul>
+          <a id="starter-cta" href="registro.html?next=paquetes.html" class="soc-btn soc-btn-lg soc-btn-ghost">
+            Comprar Starter
+          </a>
+        </div>
       </article>
 
-      <!-- Business / Pro -->
-      <article class="relative flex flex-col rounded-3xl bg-paper p-8 ring-2 ring-signal sm:p-10">
-        <span class="absolute -top-3 left-8 rounded-full bg-signal px-3 py-1 font-mono text-[9px] uppercase tracking-[0.16em] text-white">
-          Recomendado
-        </span>
-
-        <p class="font-mono text-[10px] uppercase tracking-[0.18em] text-faint">Pro</p>
-        <h2 class="mt-3 text-[26px] font-bold tracking-[-0.04em]">Business</h2>
-        <p class="mt-3 text-[15px] leading-relaxed text-muted">
-          Monitoreo semanal automático, alertas por correo y re-escaneo bajo demanda.
-        </p>
-
-        <p class="mt-10 flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
-          <span class="text-[48px] font-extrabold leading-none tracking-[-0.055em] tabular-nums">$89</span>
-          <span class="font-mono text-[11px] uppercase tracking-[0.14em] text-faint">USD</span>
-        </p>
-
-        <p class="mt-5 inline-flex w-fit rounded-full bg-canvas px-3 py-1.5 font-mono text-[9px] uppercase tracking-[0.16em] text-muted">
-          / mes
-        </p>
-
-        <ul class="mt-10 flex-1 space-y-4 border-t border-line pt-10 text-[15px] leading-relaxed">
-          <li class="flex gap-3.5">
-            <svg viewBox="0 0 20 20" class="mt-[3px] h-4 w-4 shrink-0 text-signal" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M16.7 5.3a1 1 0 0 1 0 1.4l-7.5 7.5a1 1 0 0 1-1.4 0L3.3 9.7a1 1 0 0 1 1.4-1.4l3.8 3.8 6.8-6.8a1 1 0 0 1 1.4 0z" clip-rule="evenodd"/></svg>
-            Todo lo de Starter
-          </li>
-          <li class="flex gap-3.5">
-            <svg viewBox="0 0 20 20" class="mt-[3px] h-4 w-4 shrink-0 text-signal" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M16.7 5.3a1 1 0 0 1 0 1.4l-7.5 7.5a1 1 0 0 1-1.4 0L3.3 9.7a1 1 0 0 1 1.4-1.4l3.8 3.8 6.8-6.8a1 1 0 0 1 1.4 0z" clip-rule="evenodd"/></svg>
-            Monitoreo semanal automático
-          </li>
-          <li class="flex gap-3.5">
-            <svg viewBox="0 0 20 20" class="mt-[3px] h-4 w-4 shrink-0 text-signal" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M16.7 5.3a1 1 0 0 1 0 1.4l-7.5 7.5a1 1 0 0 1-1.4 0L3.3 9.7a1 1 0 0 1 1.4-1.4l3.8 3.8 6.8-6.8a1 1 0 0 1 1.4 0z" clip-rule="evenodd"/></svg>
-            Alertas por correo
-          </li>
-          <li class="flex gap-3.5">
-            <svg viewBox="0 0 20 20" class="mt-[3px] h-4 w-4 shrink-0 text-signal" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M16.7 5.3a1 1 0 0 1 0 1.4l-7.5 7.5a1 1 0 0 1-1.4 0L3.3 9.7a1 1 0 0 1 1.4-1.4l3.8 3.8 6.8-6.8a1 1 0 0 1 1.4 0z" clip-rule="evenodd"/></svg>
-            Re-escaneo bajo demanda
-          </li>
-        </ul>
-
-        <a href="paquetes.html"
-          class="mt-auto flex w-full items-center justify-center rounded-2xl bg-signal px-5 py-4 text-[15px] font-semibold tracking-[-0.01em] text-white shadow-[0_8px_24px_-10px_rgba(255,45,45,0.65)] outline-none transition hover:bg-signal/90 focus-visible:ring-4 focus-visible:ring-signal/25 active:scale-[0.99]">
-          Iniciar monitoreo
-        </a>
+      <article class="soc-card soc-plan is-featured">
+        <div class="soc-plan-bar">
+          <p class="soc-eyebrow">Pro · Suscripción</p>
+          <span class="soc-reco">Recomendado</span>
+        </div>
+        <div class="soc-plan-body">
+          <h2>Business</h2>
+          <p class="soc-plan-desc">Monitoreo semanal automático, alertas por correo y re-escaneo bajo demanda.</p>
+          <p class="soc-price-row">
+            <span class="soc-price">$89</span>
+            <span class="soc-period">USD/mes</span>
+          </p>
+          <p class="soc-billing"><strong>Suscripción.</strong> Se renueva cada mes.</p>
+          <ul>
+            <li>Todo lo de Starter</li>
+            <li>Monitoreo semanal automático</li>
+            <li>Alertas por correo</li>
+            <li>Re-escaneo bajo demanda</li>
+          </ul>
+          <a href="paquetes.html" class="soc-btn soc-btn-lg soc-btn-primary">Iniciar monitoreo</a>
+        </div>
       </article>
 
-      <!-- Agencia MSP -->
-      <article class="flex flex-col rounded-3xl bg-canvas p-8 sm:p-10">
-        <p class="font-mono text-[10px] uppercase tracking-[0.18em] text-faint">Canal MSP</p>
-        <h2 class="mt-3 text-[26px] font-bold tracking-[-0.04em]">Agencia</h2>
-        <p class="mt-3 text-[15px] leading-relaxed text-muted">
-          Para agencias y despachos de TI que gestionan múltiples clientes.
-        </p>
-
-        <p class="mt-10 flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
-          <span class="text-[48px] font-extrabold leading-none tracking-[-0.055em] tabular-nums">$259</span>
-          <span class="font-mono text-[11px] uppercase tracking-[0.14em] text-faint">USD</span>
-        </p>
-
-        <p class="mt-5 inline-flex w-fit rounded-full bg-paper px-3 py-1.5 font-mono text-[9px] uppercase tracking-[0.16em] text-muted">
-          / mes
-        </p>
-
-        <ul class="mt-10 flex-1 space-y-4 border-t border-line pt-10 text-[15px] leading-relaxed">
-          <li class="flex gap-3.5">
-            <svg viewBox="0 0 20 20" class="mt-[3px] h-4 w-4 shrink-0 text-ink" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M16.7 5.3a1 1 0 0 1 0 1.4l-7.5 7.5a1 1 0 0 1-1.4 0L3.3 9.7a1 1 0 0 1 1.4-1.4l3.8 3.8 6.8-6.8a1 1 0 0 1 1.4 0z" clip-rule="evenodd"/></svg>
-            Todo lo de Business
-          </li>
-          <li class="flex gap-3.5">
-            <svg viewBox="0 0 20 20" class="mt-[3px] h-4 w-4 shrink-0 text-ink" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M16.7 5.3a1 1 0 0 1 0 1.4l-7.5 7.5a1 1 0 0 1-1.4 0L3.3 9.7a1 1 0 0 1 1.4-1.4l3.8 3.8 6.8-6.8a1 1 0 0 1 1.4 0z" clip-rule="evenodd"/></svg>
-            25 dominios
-          </li>
-          <li class="flex gap-3.5">
-            <svg viewBox="0 0 20 20" class="mt-[3px] h-4 w-4 shrink-0 text-ink" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M16.7 5.3a1 1 0 0 1 0 1.4l-7.5 7.5a1 1 0 0 1-1.4 0L3.3 9.7a1 1 0 0 1 1.4-1.4l3.8 3.8 6.8-6.8a1 1 0 0 1 1.4 0z" clip-rule="evenodd"/></svg>
-            Marca blanca (tu logo en el PDF)
-          </li>
-          <li class="flex gap-3.5">
-            <svg viewBox="0 0 20 20" class="mt-[3px] h-4 w-4 shrink-0 text-ink" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M16.7 5.3a1 1 0 0 1 0 1.4l-7.5 7.5a1 1 0 0 1-1.4 0L3.3 9.7a1 1 0 0 1 1.4-1.4l3.8 3.8 6.8-6.8a1 1 0 0 1 1.4 0z" clip-rule="evenodd"/></svg>
-            CRM de clientes
-          </li>
-          <li class="flex gap-3.5">
-            <svg viewBox="0 0 20 20" class="mt-[3px] h-4 w-4 shrink-0 text-ink" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M16.7 5.3a1 1 0 0 1 0 1.4l-7.5 7.5a1 1 0 0 1-1.4 0L3.3 9.7a1 1 0 0 1 1.4-1.4l3.8 3.8 6.8-6.8a1 1 0 0 1 1.4 0z" clip-rule="evenodd"/></svg>
-            API Keys
-          </li>
-        </ul>
-        <p class="mt-4 text-[13px] leading-relaxed text-muted">
-          Ejemplo: cobra $40–$100/mes a 10 clientes y cubre la herramienta desde el primer mes.
-        </p>
-
-        <a href="paquetes.html"
-          class="mt-auto flex w-full items-center justify-center rounded-2xl border border-ink bg-paper px-5 py-4 text-[15px] font-semibold tracking-[-0.01em] outline-none transition hover:bg-ink hover:text-paper focus-visible:ring-4 focus-visible:ring-ink/20 active:scale-[0.99]">
-          Elegir Agencia
-        </a>
+      <article class="soc-card soc-plan">
+        <div class="soc-plan-bar"><p class="soc-eyebrow">Canal MSP · Suscripción</p></div>
+        <div class="soc-plan-body">
+          <h2>Agencia</h2>
+          <p class="soc-plan-desc">Para agencias y despachos de TI que gestionan múltiples clientes.</p>
+          <p class="soc-price-row">
+            <span class="soc-price">$259</span>
+            <span class="soc-period">USD/mes</span>
+          </p>
+          <p class="soc-billing"><strong>Suscripción.</strong> Se renueva cada mes.</p>
+          <ul>
+            <li>Todo lo de Business</li>
+            <li>25 dominios</li>
+            <li>Marca blanca (tu logo en el PDF)</li>
+            <li>CRM de clientes</li>
+            <li>API Keys</li>
+          </ul>
+          <p class="soc-roi">Ejemplo: cobra $40–$100/mes a 10 clientes y cubre la herramienta desde el primer mes.</p>
+          <a href="paquetes.html" class="soc-btn soc-btn-lg soc-btn-dark">Elegir Agencia</a>
+        </div>
       </article>
     </div>
 
-    <p id="pricing-note" role="status" class="mt-10 text-center font-mono text-[10px] uppercase tracking-[0.16em] text-faint">
+    <p id="pricing-note" role="status">
       Facturación en USD · Cancelación cuando quiera
     </p>
   </div>
 
-  <!-- ───────────────  Facturación  ─────────────── -->
-  <div id="facturacion" class="mx-auto max-w-shell scroll-mt-24 px-6 pb-24 sm:pb-32 lg:px-10">
+  <div id="facturacion" class="soc-shell">
     <div data-anim style="--d:80ms">
-      <div class="flex items-center gap-3.5">
-        <span class="h-px w-9 bg-ink/25" aria-hidden="true"></span>
-        <p class="font-mono text-[10px] uppercase tracking-[0.22em] text-muted">Facturación</p>
-      </div>
-
-      <h2 class="mt-8 max-w-3xl text-balance text-[2.25rem] font-extrabold leading-[1.02] tracking-[-0.05em] sm:text-[3.25rem]">
-        Preguntas de facturación
-      </h2>
+      <p class="soc-eyebrow">Facturación</p>
+      <h2 class="soc-h2">Preguntas de facturación</h2>
     </div>
 
-    <div data-anim style="--d:160ms" class="mt-14 border-t border-line">
-
-      <details class="faq-item border-b border-line">
-        <summary class="flex cursor-pointer items-center justify-between gap-6 py-7 text-left outline-none transition hover:text-ink/80 focus-visible:ring-4 focus-visible:ring-ink/10 sm:py-8">
-          <span class="text-[17px] font-semibold leading-snug tracking-[-0.025em] sm:text-[19px]">
-            ¿Puedo cancelar en cualquier momento?
-          </span>
-          <span class="faq-plus text-faint" aria-hidden="true"></span>
+    <div data-anim style="--d:160ms" class="soc-card soc-faq">
+      <details class="faq-item">
+        <summary>
+          <span>¿Puedo cancelar en cualquier momento?</span>
+          <span class="faq-plus" aria-hidden="true"></span>
         </summary>
-        <p class="max-w-2xl pb-8 text-[15px] leading-[1.75] text-muted sm:pb-10">
+        <p>
           Sí, puedes cancelar tu suscripción mensual cuando quieras desde tu panel.
           El acceso se mantiene hasta el final del periodo ya pagado. Starter no es
           una suscripción: es un pago único.
         </p>
       </details>
 
-      <details class="faq-item border-b border-line">
-        <summary class="flex cursor-pointer items-center justify-between gap-6 py-7 text-left outline-none transition hover:text-ink/80 focus-visible:ring-4 focus-visible:ring-ink/10 sm:py-8">
-          <span class="text-[17px] font-semibold leading-snug tracking-[-0.025em] sm:text-[19px]">
-            ¿La oferta de lanzamiento de Starter tiene fecha de caducidad?
-          </span>
-          <span class="faq-plus text-faint" aria-hidden="true"></span>
+      <details class="faq-item">
+        <summary>
+          <span>¿La oferta de lanzamiento de Starter tiene fecha de caducidad?</span>
+          <span class="faq-plus" aria-hidden="true"></span>
         </summary>
-        <p class="max-w-2xl pb-8 text-[15px] leading-[1.75] text-muted sm:pb-10">
+        <p>
           El precio tachado es el de lista. Mientras la etiqueta de lanzamiento
           aparezca en esta página, Starter se cobra a $19 USD por un dominio, una
           sola vez. No hay renovación automática.
         </p>
       </details>
 
-      <details class="faq-item border-b border-line">
-        <summary class="flex cursor-pointer items-center justify-between gap-6 py-7 text-left outline-none transition hover:text-ink/80 focus-visible:ring-4 focus-visible:ring-ink/10 sm:py-8">
-          <span class="text-[17px] font-semibold leading-snug tracking-[-0.025em] sm:text-[19px]">
-            ¿Qué incluye el reporte de pago de Starter?
-          </span>
-          <span class="faq-plus text-faint" aria-hidden="true"></span>
+      <details class="faq-item">
+        <summary>
+          <span>¿Qué incluye el reporte de pago de Starter?</span>
+          <span class="faq-plus" aria-hidden="true"></span>
         </summary>
-        <p class="max-w-2xl pb-8 text-[15px] leading-[1.75] text-muted sm:pb-10">
+        <p>
           El PDF ejecutivo y el Plan de Acción IA forman parte del reporte de pago.
           El escaneo gratuito muestra el score y un adelanto; al desbloquear Starter
           recibes el documento completo para 1 dominio. Incluye garantía de 7 días.
@@ -388,44 +347,31 @@
       </details>
     </div>
   </div>
-
 </main>
 
-<footer class="border-t border-line bg-paper">
-  <div class="mx-auto max-w-shell px-6 pt-16 pb-10 lg:px-10 lg:pt-20">
-
-    <div class="grid gap-12 lg:grid-cols-12 lg:gap-16">
-
-      <div class="lg:col-span-7">
-        <a href="index.html" class="inline-flex items-center gap-2.5 outline-none transition hover:opacity-80 focus-visible:ring-4 focus-visible:ring-ink/10">
-          <img src="logo-zonguarn.svg" alt="" width="32" height="32" class="h-8 w-8 shrink-0">
-          <span class="text-[16px] font-bold tracking-[-0.025em]">Zonguarn</span>
+<footer class="soc-footer">
+  <div class="soc-shell">
+    <div class="soc-footer-row">
+      <div>
+        <a href="index.html" class="soc-brand">
+          <img src="logo-zonguarn.svg" alt="" width="24" height="24">
+          <span>Zonguarn</span>
         </a>
-        <p class="mt-5 max-w-md text-[13px] leading-[1.75] text-muted">
+        <p>
           Zonguarn analiza únicamente información expuesta públicamente en internet. Los
           hallazgos provienen de reglas técnicas deterministas; la capa de IA solo los
           traduce a lenguaje de negocio y nunca diagnostica por su cuenta.
         </p>
       </div>
-
-      <nav aria-label="Legal" class="lg:col-span-5 lg:justify-self-end">
-        <ul class="flex flex-col gap-3 sm:flex-row sm:gap-8 lg:flex-col lg:items-end lg:gap-3">
-          <li>
-            <a href="acerca-de.html" class="text-[14px] font-medium text-muted outline-none transition hover:text-ink focus-visible:ring-4 focus-visible:ring-ink/10">Acerca de</a>
-          </li>
-          <li>
-            <a href="privacidad.html" class="text-[14px] font-medium text-muted outline-none transition hover:text-ink focus-visible:ring-4 focus-visible:ring-ink/10">Privacidad</a>
-          </li>
-          <li>
-            <a href="terminos.html" class="text-[14px] font-medium text-muted outline-none transition hover:text-ink focus-visible:ring-4 focus-visible:ring-ink/10">Términos</a>
-          </li>
+      <nav aria-label="Legal">
+        <ul>
+          <li><a href="acerca-de.html" class="soc-link">Acerca de</a></li>
+          <li><a href="privacidad.html" class="soc-link">Privacidad</a></li>
+          <li><a href="terminos.html" class="soc-link">Términos</a></li>
         </ul>
       </nav>
     </div>
-
-    <p class="mt-16 border-t border-line pt-8 font-mono text-[11px] uppercase tracking-[0.14em] text-faint">
-      © 2026 Zonguarn. Todos los derechos reservados.
-    </p>
+    <p class="soc-legal">© 2026 Zonguarn. Todos los derechos reservados.</p>
   </div>
 </footer>
 
