@@ -35,355 +35,645 @@
   };
 </script>
 <style>
+  :root {
+    --soc-bg: #f8fafc;
+    --soc-card: #ffffff;
+    --soc-line: #e2e8f0;
+    --soc-line-soft: #eef2f6;
+    --soc-ink: #0f172a;
+    --soc-text: #334155;
+    --soc-muted: #64748b;
+    --soc-signal: #ff2d2d;
+    --soc-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    --soc-sidebar: 240px;
+    --soc-topbar: 56px;
+  }
+
   html { -webkit-text-size-adjust: 100%; }
-  body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
-  .nav-item[aria-current="page"] { background: #0f172a; color: #fff; }
+  body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; background: var(--soc-bg); color: var(--soc-ink); }
   /* Las utilidades de Tailwind (.flex, .grid) pisan el display:none que el
      navegador asocia a `hidden`; sin !important el elemento sigue visible. */
   [hidden] { display: none !important; }
   /* Lo que depende del plan nace con `hidden` y lo revela applyPlanGates().
      La regla va aquí para no depender de que Tailwind ya haya cargado. */
   [data-plan-requerido].hidden { display: none !important; }
+  #app.hidden, .soc-btn.hidden, #billing-status.hidden, #domain-error.hidden { display: none !important; }
   #domain[aria-invalid='true'],
   #add-domain-input[aria-invalid='true'] {
     outline: 2px solid #dc2626;
     outline-offset: 0;
     background-color: #fff;
   }
-  .markdown-body h2 { margin: 1.25rem 0 0.5rem; font-size: 1.05rem; font-weight: 700; letter-spacing: -0.03em; }
-  .markdown-body h3 { margin: 1rem 0 0.4rem; font-size: 0.95rem; font-weight: 700; letter-spacing: -0.02em; }
-  .markdown-body h4 { margin: 0.85rem 0 0.3rem; font-size: 0.9rem; font-weight: 600; }
-  .markdown-body p { margin: 0.55rem 0; }
-  .markdown-body ul { margin: 0.4rem 0 0.4rem 1.1rem; list-style: disc; }
-  .markdown-body li { margin: 0.2rem 0; }
-  .markdown-body code { font-family: "Geist Mono", ui-monospace, SFMono-Regular, monospace; font-size: 12px; background: #f4f4f5; padding: 0.1rem 0.3rem; border-radius: 0.3rem; }
-  .markdown-body pre { margin: 0.75rem 0; overflow-x: auto; border-radius: 0.75rem; background: #f4f4f5; padding: 0.85rem 1rem; }
-  .markdown-body pre code { background: transparent; padding: 0; }
+
+  /* ─── Carcasa: sidebar fijo + barra superior ─────────────────────────── */
+  #app { min-height: 100dvh; }
+
+  .soc-sidebar {
+    position: fixed; inset: 0 auto 0 0; z-index: 40;
+    display: flex; flex-direction: column;
+    width: var(--soc-sidebar);
+    background: var(--soc-card);
+    border-right: 1px solid var(--soc-line);
+    transition: transform .2s ease, visibility .2s;
+  }
+  .soc-brand {
+    display: flex; align-items: center; gap: 10px;
+    height: var(--soc-topbar); padding: 0 16px;
+    border-bottom: 1px solid var(--soc-line);
+    font-size: 15px; font-weight: 700; letter-spacing: -0.02em; color: var(--soc-ink);
+  }
+  .soc-nav-label {
+    padding: 18px 18px 8px;
+    font-family: var(--soc-mono); font-size: 10px; letter-spacing: .14em; text-transform: uppercase; color: #94a3b8;
+  }
+  .soc-nav { display: flex; flex-direction: column; gap: 2px; padding: 0 10px; overflow-y: auto; }
+  .nav-item {
+    display: flex; align-items: center; gap: 10px; width: 100%;
+    padding: 9px 10px; border-radius: 6px;
+    font-size: 13px; font-weight: 500; text-align: left; white-space: nowrap;
+    color: #475569; outline: none;
+  }
+  .nav-item svg.soc-icon { width: 16px; height: 16px; flex: none; opacity: .8; }
+  .nav-item:hover { background: #f1f5f9; color: var(--soc-ink); }
+  .nav-item:focus-visible { box-shadow: 0 0 0 2px var(--soc-ink); }
+  .nav-item[aria-current="page"] { background: var(--soc-ink); color: #fff; }
+  .nav-item[aria-current="page"] svg.soc-icon { opacity: 1; }
+  #tab-reportes-lock { margin-left: auto; }
+  .soc-sidebar-foot {
+    margin-top: auto; padding: 14px 18px;
+    border-top: 1px solid var(--soc-line);
+    font-family: var(--soc-mono); font-size: 10px; letter-spacing: .1em; text-transform: uppercase; color: #94a3b8;
+  }
+  .soc-backdrop { display: none; }
+
+  .soc-main { min-width: 0; margin-left: var(--soc-sidebar); background: var(--soc-bg); min-height: 100dvh; }
+
+  .soc-topbar {
+    position: sticky; top: 0; z-index: 20;
+    display: flex; align-items: center; gap: 12px;
+    min-height: var(--soc-topbar); padding: 8px 24px;
+    background: var(--soc-card); border-bottom: 1px solid var(--soc-line);
+  }
+  .soc-menu-btn { display: none; }
+  .soc-topbar-brand { display: none; }
+  .soc-topbar-title { min-width: 0; flex: 1; display: flex; align-items: baseline; gap: 10px; }
+  .soc-topbar-title h1 { font-size: 14px; font-weight: 600; color: var(--soc-ink); white-space: nowrap; }
+  #session-email { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--soc-mono); font-size: 11px; color: var(--soc-muted); }
+  .soc-topbar-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+  #plan-badge {
+    padding: 4px 8px; border: 1px solid var(--soc-line); border-radius: 4px; background: var(--soc-bg);
+    font-family: var(--soc-mono); font-size: 10px; letter-spacing: .1em; text-transform: uppercase; color: var(--soc-ink); white-space: nowrap;
+  }
+  #billing-status { max-width: 16rem; font-family: var(--soc-mono); font-size: 11px; color: #dc2626; }
+
+  #workspace { padding: 20px 24px 40px; }
+
+  @media (max-width: 1023px) {
+    .soc-sidebar { transform: translateX(-100%); visibility: hidden; box-shadow: 12px 0 32px rgba(15, 23, 42, .12); }
+    #app.soc-menu-open .soc-sidebar { transform: none; visibility: visible; }
+    #app.soc-menu-open .soc-backdrop { display: block; position: fixed; inset: 0; z-index: 30; background: rgba(15, 23, 42, .35); }
+    .soc-main { margin-left: 0; }
+    .soc-topbar { flex-wrap: wrap; gap: 8px; padding: 8px 12px; }
+    .soc-menu-btn {
+      display: inline-grid; place-items: center; width: 34px; height: 34px;
+      border: 1px solid var(--soc-line); border-radius: 6px; color: var(--soc-ink); background: #fff;
+    }
+    .soc-topbar-brand { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 700; }
+    .soc-topbar-title { display: none; }
+    .soc-topbar-actions { margin-left: auto; flex-wrap: wrap; justify-content: flex-end; flex: 0 1 auto; }
+    #workspace { padding: 14px 12px 32px; }
+  }
+  @media (max-width: 640px) {
+    .soc-topbar-actions { flex: 1 1 100%; margin-left: 0; justify-content: flex-start; }
+    #sign-out { margin-left: auto; }
+    #manage-billing-btn { font-size: 11px; padding: 0 8px; }
+  }
+
+  /* ─── Primitivas ─────────────────────────────────────────────────────── */
+  .soc-card { background: var(--soc-card); border: 1px solid var(--soc-line); border-radius: 8px; }
+  .soc-card-head {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 12px 16px; border-bottom: 1px solid var(--soc-line);
+  }
+  .soc-card-body { padding: 16px; }
+  .soc-eyebrow { font-family: var(--soc-mono); font-size: 10px; font-weight: 500; letter-spacing: .12em; text-transform: uppercase; color: var(--soc-muted); }
+  .soc-title { font-size: 18px; font-weight: 700; letter-spacing: -0.02em; color: var(--soc-ink); }
+  .soc-subtitle { margin-top: 2px; font-size: 13px; color: var(--soc-muted); }
+  .soc-section-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px; }
+  .soc-card-title { font-size: 14px; font-weight: 600; color: var(--soc-ink); }
+  .soc-stack { display: flex; flex-direction: column; gap: 16px; }
+
+  .soc-btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    height: 34px; padding: 0 14px; border-radius: 6px; border: 1px solid transparent;
+    font-size: 13px; font-weight: 600; white-space: nowrap; outline: none; cursor: pointer;
+    transition: background-color .15s, border-color .15s, color .15s;
+  }
+  .soc-btn:focus-visible { box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--soc-ink); }
+  .soc-btn:disabled { opacity: .55; cursor: not-allowed; }
+  .soc-btn-sm { height: 30px; padding: 0 10px; font-size: 12px; }
+  .soc-btn-primary { background: var(--soc-signal); color: #fff; }
+  .soc-btn-primary:hover:not(:disabled) { background: #e52424; }
+  .soc-btn-dark { background: var(--soc-ink); color: #fff; }
+  .soc-btn-dark:hover:not(:disabled) { background: #1e293b; }
+  .soc-btn-ghost { background: #fff; border-color: var(--soc-line); color: var(--soc-text); }
+  .soc-btn-ghost:hover:not(:disabled) { border-color: var(--soc-ink); color: var(--soc-ink); }
+  .soc-btn-danger:hover:not(:disabled) { border-color: #dc2626; color: #dc2626; }
+
+  .soc-input {
+    width: 100%; height: 36px; padding: 0 12px;
+    border: 1px solid var(--soc-line); border-radius: 6px; background: #fff;
+    font-size: 13px; color: var(--soc-ink); outline: none;
+  }
+  .soc-input::placeholder { color: #94a3b8; }
+  .soc-input:focus { border-color: var(--soc-ink); box-shadow: 0 0 0 1px var(--soc-ink); }
+  .soc-input-mono { font-family: var(--soc-mono); font-size: 12.5px; }
+  .soc-field { display: grid; gap: 6px; font-size: 12px; font-weight: 500; color: var(--soc-text); }
+
+  .soc-note {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 10px 14px; border: 1px solid #fde68a; border-left: 3px solid #d97706; border-radius: 6px;
+    background: #fffbeb; font-size: 13px; color: #78350f;
+  }
+  .soc-status { margin-top: 8px; font-size: 12px; color: var(--soc-muted); }
+  .soc-status:empty { display: none; }
+
+  /* ─── Barra de escaneo ───────────────────────────────────────────────── */
+  .soc-scanbar { margin-bottom: 16px; padding: 10px 12px; }
+  .soc-scanbar-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .soc-scanbar-label { flex: none; padding: 0 4px; }
+  #scan-form { flex: 1 1 320px; min-width: 0; }
+  .soc-scan-controls { display: flex; gap: 8px; }
+  .soc-scan-field { position: relative; flex: 1; min-width: 0; }
+  .soc-scan-field > span {
+    position: absolute; left: 12px; top: 50%; transform: translateY(-50%); pointer-events: none;
+    font-family: var(--soc-mono); font-size: 12.5px; color: #94a3b8;
+  }
+  #domain { padding-left: 76px; font-family: var(--soc-mono); font-size: 13px; }
+  #scan-btn { height: 36px; padding: 0 20px; }
+  #rescan-btn { height: 36px; }
+  #domain-error { margin-top: 8px; font-family: var(--soc-mono); font-size: 12px; color: #dc2626; }
+  /* La barra pertenece a Resumen. En Mis Dominios se conserva porque ahí se
+     precarga el dominio recién añadido; en el resto solo aparece si hay error. */
+  #workspace:has(#panel-resumen[hidden]):has(#panel-dominios[hidden]):not(:has(#domain-error:not(.hidden))) .soc-scanbar { display: none; }
+  @media (max-width: 640px) {
+    .soc-scanbar-label { display: none; }
+    #rescan-btn { width: 100%; }
+  }
+
+  /* ─── KPI ────────────────────────────────────────────────────────────── */
+  .soc-kpis { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  @media (min-width: 768px) { .soc-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  @media (min-width: 1200px) { .soc-kpis { grid-template-columns: 1.35fr repeat(4, minmax(0, 1fr)); } }
+  .soc-kpi { position: relative; padding: 12px 14px 14px; min-width: 0; }
+  .soc-kpi-score { grid-column: 1 / -1; border-top: 3px solid var(--soc-ink); padding-top: 10px; }
+  @media (min-width: 1200px) { .soc-kpi-score { grid-column: auto; } }
+  .soc-kpi-head { display: flex; align-items: center; gap: 6px; }
+  .soc-dot { width: 7px; height: 7px; border-radius: 2px; flex: none; }
+  .soc-kpi-value, #stat-score, #stat-critical, #stat-high {
+    margin-top: 8px; font-family: var(--soc-mono); font-size: 28px; font-weight: 500;
+    line-height: 1.1; letter-spacing: -0.03em; font-variant-numeric: tabular-nums;
+  }
+  #stat-score { font-size: 36px; }
+  #stat-score.soc-score-text { font-family: inherit; font-size: 17px; font-weight: 700; line-height: 1.25; letter-spacing: -0.01em; }
+  .soc-kpi-value { color: var(--soc-ink); }
+  .soc-kpi-value.is-warn { color: #d97706; }
+  .soc-kpi-value.is-ok { color: #059669; }
+  .soc-kpi-value.is-muted { color: #94a3b8; }
+  #stat-score.text-red-600, #stat-critical.text-red-600 { color: var(--soc-signal); }
+  #stat-high.text-red-600 { color: #ea580c; }
+  .soc-kpi-foot { margin-top: 6px; font-size: 11px; color: var(--soc-muted); }
+  .soc-meter { display: flex; gap: 3px; margin-top: 9px; }
+  .soc-meter i { flex: 1; height: 4px; border-radius: 2px; background: var(--soc-line); }
+  .soc-meter i.on { background: var(--soc-ink); }
+  .soc-meter.is-warn i.on { background: #d97706; }
+
+  /* ─── Matriz de hallazgos ────────────────────────────────────────────── */
+  #stat-domain { font-family: var(--soc-mono); font-size: 12px; color: var(--soc-ink); overflow-wrap: anywhere; }
+  .soc-table-wrap { overflow-x: auto; }
+  .soc-table { width: 100%; border-collapse: collapse; text-align: left; font-size: 12.5px; }
+  .soc-table thead th {
+    padding: 8px 12px; background: var(--soc-bg); border-bottom: 1px solid var(--soc-line);
+    font-family: var(--soc-mono); font-size: 10px; font-weight: 500; letter-spacing: .1em; text-transform: uppercase; color: var(--soc-muted);
+    white-space: nowrap;
+  }
+  .soc-table thead th:first-child { width: 104px; }
+  #findings-body tr { border-bottom: 1px solid var(--soc-line-soft); background: #fff; }
+  #findings-body tr:last-child { border-bottom: 0; }
+  #findings-body tr:hover { background: var(--soc-bg); }
+  #findings-body td { padding: 7px 12px; vertical-align: middle; line-height: 1.4; color: var(--soc-text); }
+  #findings-body td[colspan] { padding: 28px 12px; color: var(--soc-muted); }
+  #findings-body td:nth-child(2), #findings-body td:nth-child(4) {
+    font-family: var(--soc-mono); font-size: 11.5px; white-space: nowrap;
+  }
+  #findings-body td:nth-child(2) { color: var(--soc-ink); }
+  #findings-body td:nth-child(4) { color: var(--soc-muted); }
+  #findings-body td:first-child > span {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 76px; height: 20px; padding: 0; border-radius: 4px; border: 1px solid transparent;
+    font-family: var(--soc-mono); font-size: 10px; font-weight: 500; letter-spacing: .06em; line-height: 1;
+  }
+  #findings-body .bg-red-100 { background: var(--soc-signal); color: #fff; }
+  #findings-body .bg-orange-100 { background: #fff7ed; border-color: #fed7aa; color: #c2410c; }
+  #findings-body .bg-amber-100 { background: #fffbeb; border-color: #fde68a; color: #b45309; }
+  #findings-body .bg-slate-100 { background: var(--soc-bg); border-color: var(--soc-line); color: #475569; }
+  #findings-body .text-slate-500 { color: #64748b; }
+  .soc-token { font-family: var(--soc-mono); font-size: 11.5px; color: var(--soc-ink); background: #f1f5f9; border-radius: 3px; padding: 0 4px; }
+  @media (max-width: 639px) {
+    .soc-table thead { display: none; }
+    .soc-table, #findings-body { display: block; }
+    #findings-body tr { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 4px 10px; padding: 10px 12px; }
+    #findings-body td { padding: 0; }
+    #findings-body td[colspan] { grid-column: 1 / -1; padding: 16px 0; }
+    #findings-body td:nth-child(2) { white-space: normal; overflow-wrap: anywhere; align-self: center; }
+    #findings-body td:nth-child(3) { grid-column: 1 / -1; }
+  }
+
+  /* ─── Plan de acción (Markdown) ──────────────────────────────────────── */
+  #remediation-status { margin: 0; padding: 10px 16px; border-bottom: 1px solid var(--soc-line-soft); }
+  #remediation-status:empty { display: none; }
+  #remediation-status:last-child, #remediation-status:has(+ #remediation-body[hidden]) { border-bottom: 0; }
+  .markdown-body {
+    padding: 20px 24px 24px; max-width: 100%;
+    font-size: 13.5px; line-height: 1.65; color: #1e293b; overflow-wrap: anywhere;
+  }
+  .markdown-body > * { max-width: 52rem; }
+  .markdown-body h2 {
+    margin: 28px 0 10px; padding: 10px 12px;
+    border-left: 3px solid var(--soc-ink); background: var(--soc-bg); border-radius: 0 4px 4px 0;
+    font-size: 15px; font-weight: 700; line-height: 1.4; color: var(--soc-ink);
+  }
+  .markdown-body > h2:first-child { margin-top: 0; }
+  .markdown-body h2.soc-md-title {
+    margin: 0 0 16px; padding: 0 0 12px; border: 0; border-bottom: 1px solid var(--soc-line); border-radius: 0; background: none;
+    font-size: 18px; letter-spacing: -0.02em;
+  }
+  .markdown-body h2.soc-md-title + h2 { margin-top: 0; }
+  .markdown-body .soc-md-code {
+    display: inline-block; margin-right: 8px; padding: 1px 6px; border-radius: 4px;
+    background: var(--soc-ink); color: #fff; font-family: var(--soc-mono); font-size: 11px; font-weight: 500; vertical-align: 1px;
+  }
+  .markdown-body h3 {
+    margin: 16px 0 6px;
+    font-family: var(--soc-mono); font-size: 11px; font-weight: 500; letter-spacing: .1em; text-transform: uppercase; color: #475569;
+  }
+  .markdown-body h4 { margin: 12px 0 4px; font-size: 13px; font-weight: 600; color: var(--soc-ink); }
+  .markdown-body p { margin: 6px 0; }
+  .markdown-body p:empty { display: none; }
+  .markdown-body h2 + br, .markdown-body h3 + br, .markdown-body h4 + br, .markdown-body pre + br { display: none; }
+  .markdown-body strong { font-weight: 600; color: var(--soc-ink); }
+  .markdown-body ul, .markdown-body ol { margin: 6px 0; padding-left: 22px; }
+  .markdown-body ul { list-style: disc; }
+  .markdown-body ol { list-style: decimal; }
+  .markdown-body li { margin: 4px 0; padding-left: 2px; }
+  .markdown-body li::marker { color: var(--soc-muted); font-family: var(--soc-mono); font-size: 12px; }
+  .markdown-body code {
+    font-family: var(--soc-mono); font-size: 12px; color: var(--soc-ink);
+    background: #f1f5f9; border: 1px solid var(--soc-line); border-radius: 4px; padding: 1px 5px;
+  }
+  .markdown-body pre {
+    margin: 10px 0; padding: 12px 14px; overflow-x: auto;
+    background: var(--soc-ink); border: 1px solid var(--soc-ink); border-radius: 6px;
+    color: #e2e8f0; font-size: 12px; line-height: 1.6; white-space: pre; overflow-wrap: normal;
+  }
+  .markdown-body pre code { background: transparent; border: 0; padding: 0; color: inherit; font-size: inherit; }
+  .markdown-body pre code code { background: transparent; border: 0; padding: 0; }
+  .markdown-body .soc-md-priority {
+    display: inline-flex; align-items: center; gap: 6px; margin: 2px 0 4px; padding: 2px 8px;
+    border: 1px solid var(--soc-line); border-radius: 4px; background: #fff; font-size: 12px;
+  }
+  .markdown-body .soc-md-priority.is-critical { border-color: #fecaca; background: #fef2f2; color: #b91c1c; }
+  .markdown-body .soc-md-priority.is-critical strong { color: #b91c1c; }
+  .markdown-body .soc-md-priority.is-high { border-color: #fed7aa; background: #fff7ed; color: #c2410c; }
+  .markdown-body .soc-md-priority.is-high strong { color: #c2410c; }
+  @media (max-width: 639px) { .markdown-body { padding: 16px; } }
+
+  /* ─── Mis dominios ───────────────────────────────────────────────────── */
+  #domain-list { overflow: hidden; }
+  #domain-list li + li { border-top: 1px solid var(--soc-line-soft); }
+  #domain-list li > button { padding: 10px 16px; border-left: 3px solid transparent; }
+  #domain-list li > button[aria-current="true"] { border-left-color: var(--soc-ink); background: var(--soc-bg); }
+  #domain-list li > button > div > p:first-child { font-family: var(--soc-mono); font-size: 13px; font-weight: 500; letter-spacing: 0; overflow-wrap: anywhere; }
+  #domain-list li > button > span { min-width: 40px; text-align: right; font-size: 14px; }
+  #domain-list .text-red-600 { color: var(--soc-signal); }
+  #domains-quota { padding: 4px 8px; border: 1px solid var(--soc-line); border-radius: 4px; background: #fff; font-family: var(--soc-mono); font-size: 11px; }
+  #domains-quota.border-amber-300 { border-color: #fcd34d; }
+
+  .soc-code { display: block; padding: 10px 12px; border: 1px solid var(--soc-line); border-radius: 6px; background: var(--soc-bg); font-family: var(--soc-mono); font-size: 12.5px; color: var(--soc-ink); overflow-wrap: anywhere; }
+  #api-key-curl { margin-top: 6px; overflow-x: auto; padding: 12px 14px; border-radius: 6px; background: var(--soc-ink); color: #e2e8f0; font-family: var(--soc-mono); font-size: 12px; line-height: 1.6; }
+  .soc-key-body:not(:has(#api-key-reveal:not([hidden]), #api-key-status:not(:empty))) { display: none; }
+  .soc-key-card .soc-card-head { border-bottom: 0; }
+  .soc-key-body { border-top: 1px solid var(--soc-line); }
+  #report-domain { font-family: var(--soc-mono); font-size: 12px; color: var(--soc-ink); overflow-wrap: anywhere; }
+
+  .soc-empty { padding: 48px 20px; text-align: center; }
+  #loading-host { margin-top: 8px; font-family: var(--soc-mono); font-size: 15px; font-weight: 500; color: var(--soc-ink); }
+  .soc-progress { position: relative; height: 3px; max-width: 240px; margin: 16px auto 0; overflow: hidden; border-radius: 2px; background: var(--soc-line); }
+  .soc-progress::after { content: ""; position: absolute; inset: 0 auto 0 0; width: 35%; background: var(--soc-ink); animation: soc-slide 1.3s ease-in-out infinite; }
+  @keyframes soc-slide { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
+  @media (prefers-reduced-motion: reduce) { .soc-progress::after { animation: none; } .soc-sidebar { transition: none; } }
 </style>
 </head>
 
 <body class="min-h-dvh bg-slate-50 font-sans text-slate-900 antialiased">
 
-<div id="app" class="hidden min-h-dvh lg:grid lg:grid-cols-[240px_1fr]">
+<div id="app" class="hidden">
 
-  <aside class="bg-white shadow-[4px_0_24px_rgba(0,0,0,0.02)] lg:border-r lg:border-slate-200">
-    <div class="flex h-[64px] items-center justify-between px-5 lg:h-[72px]">
-      <a href="index.html" class="flex items-center gap-2.5 outline-none transition-all duration-200 focus-visible:ring-4 focus-visible:ring-slate-900/10">
-        <img src="logo-zonguarn.svg" alt="" width="28" height="28" class="h-7 w-7">
-        <span class="text-[15px] font-bold tracking-[-0.03em] text-slate-900">Zonguarn</span>
-      </a>
-      <button type="button" id="sign-out-mobile"
-        class="text-[13px] font-medium text-slate-500 transition-all duration-200 active:scale-95 lg:hidden">Salir</button>
-    </div>
+  <aside id="soc-sidebar" class="soc-sidebar">
+    <a href="index.html" class="soc-brand">
+      <img src="logo-zonguarn.svg" alt="" width="24" height="24" class="h-6 w-6">
+      <span>Zonguarn</span>
+    </a>
 
-    <nav class="flex gap-1 overflow-x-auto px-3 pb-3 lg:block lg:space-y-1 lg:px-3 lg:pb-6" aria-label="Panel">
-      <button type="button" class="nav-item whitespace-nowrap rounded-xl px-3 py-2.5 text-left text-[13px] font-medium text-slate-500 outline-none transition-all duration-200 hover:bg-slate-50 hover:text-slate-900 active:scale-95" data-tab="resumen" aria-current="page">Resumen</button>
-      <button type="button" class="nav-item whitespace-nowrap rounded-xl px-3 py-2.5 text-left text-[13px] font-medium text-slate-500 outline-none transition-all duration-200 hover:bg-slate-50 hover:text-slate-900 active:scale-95" data-tab="dominios">Mis Dominios</button>
-      <button type="button" id="tab-reportes" class="nav-item hidden whitespace-nowrap rounded-xl px-3 py-2.5 text-left text-[13px] font-medium text-slate-500 outline-none transition-all duration-200 hover:bg-slate-50 hover:text-slate-900 active:scale-95" data-tab="reportes" data-plan-requerido="starter">Reportes IA<span id="tab-reportes-lock" hidden><svg viewBox="0 0 24 24" class="ml-1.5 inline h-3 w-3 align-[-1px]" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.5" y="10.5" width="15" height="10.5" rx="1.5"/><path d="M8 10.5V7.4a4 4 0 0 1 8 0v3.1"/></svg><span class="sr-only"> (requiere Starter)</span></span></button>
-      <button type="button" class="nav-item hidden whitespace-nowrap rounded-xl px-3 py-2.5 text-left text-[13px] font-medium text-slate-500 outline-none transition-all duration-200 hover:bg-slate-50 hover:text-slate-900 active:scale-95" data-tab="api" data-plan-requerido="agencia">API / Integraciones</button>
+    <p class="soc-nav-label">Consola</p>
+    <nav class="soc-nav" aria-label="Panel">
+      <button type="button" class="nav-item" data-tab="resumen" aria-current="page"><svg class="soc-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>Resumen</button>
+      <button type="button" class="nav-item" data-tab="dominios"><svg class="soc-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>Mis Dominios</button>
+      <button type="button" id="tab-reportes" class="nav-item hidden" data-tab="reportes" data-plan-requerido="starter"><svg class="soc-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg>Reportes IA<span id="tab-reportes-lock" hidden><svg viewBox="0 0 24 24" class="inline h-3 w-3 align-[-1px]" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.5" y="10.5" width="15" height="10.5" rx="1.5"/><path d="M8 10.5V7.4a4 4 0 0 1 8 0v3.1"/></svg><span class="sr-only"> (requiere Starter)</span></span></button>
+      <button type="button" class="nav-item hidden" data-tab="api" data-plan-requerido="agencia"><svg class="soc-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14"/></svg>API / Integraciones</button>
     </nav>
 
-    <div class="hidden border-t border-slate-200 px-5 py-6 lg:block">
-      <button type="button" id="sign-out"
-        class="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-[13px] font-medium text-slate-500 outline-none transition-all duration-200 hover:border-slate-900 hover:text-slate-900 active:scale-95">
-        Cerrar sesión
-      </button>
-    </div>
+    <p class="soc-sidebar-foot">Perímetro externo</p>
   </aside>
+  <div class="soc-backdrop" aria-hidden="true"></div>
 
-  <main class="min-w-0 bg-slate-50">
-    <section class="border-b border-slate-200 bg-slate-50 px-5 py-8 sm:px-8 lg:px-10">
-      <div class="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <p class="font-mono text-[10px] uppercase tracking-[0.18em] text-slate-400">Panel de control</p>
-          <h1 class="mt-3 text-[1.75rem] font-extrabold tracking-[-0.04em] text-slate-900 sm:text-[2rem]">Bienvenido</h1>
-          <p id="session-email" class="mt-2 text-[15px] text-slate-500"></p>
-        </div>
-        <div class="flex flex-col items-end gap-2">
-          <div class="flex items-center gap-2">
-            <span id="plan-badge" class="rounded-full border border-slate-200 bg-white px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.14em] text-slate-900 shadow-sm">Plan: —</span>
-            <button type="button" id="manage-billing-btn" data-plan-requerido="business"
-              class="hidden rounded-full border border-slate-200 bg-white px-3 py-1.5 text-[12px] font-semibold text-slate-700 shadow-sm outline-none transition-all duration-200 hover:border-slate-900 hover:text-slate-900 active:scale-95 disabled:cursor-wait disabled:opacity-60">
-              Gestionar suscripción
-            </button>
-          </div>
-          <p id="billing-status" role="status" class="hidden max-w-xs text-right font-mono text-[11px] text-red-600"></p>
-        </div>
+  <main class="soc-main">
+    <header class="soc-topbar">
+      <button type="button" class="soc-menu-btn" aria-controls="soc-sidebar" aria-expanded="false" aria-label="Abrir menú">
+        <svg viewBox="0 0 24 24" class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+      </button>
+      <a href="index.html" class="soc-topbar-brand">
+        <img src="logo-zonguarn.svg" alt="Zonguarn" width="22" height="22">
+        <span>Zonguarn</span>
+      </a>
+      <div class="soc-topbar-title">
+        <h1>Panel de control</h1>
+        <p id="session-email"></p>
       </div>
-
-      <form id="scan-form" novalidate class="mt-8 w-full max-w-2xl">
-        <div class="flex flex-col gap-3 sm:flex-row">
-          <div class="relative flex-1">
-            <label for="domain" class="sr-only">Dominio de su empresa</label>
-            <span class="pointer-events-none absolute left-6 top-1/2 -translate-y-1/2 font-mono text-[13px] text-slate-400" aria-hidden="true">https://</span>
-            <input
-              id="domain" name="domain" type="text" inputmode="url" autocomplete="url"
-              spellcheck="false" placeholder="suempresa.com" aria-describedby="domain-error"
-              class="h-[62px] w-full rounded-2xl border border-slate-200 bg-white pl-[5.9rem] pr-5 text-[16px] font-medium tracking-[-0.01em] text-slate-900 shadow-sm placeholder:font-normal placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900">
-          </div>
-          <button id="scan-btn" type="submit"
-            class="inline-flex h-[62px] shrink-0 items-center justify-center gap-2.5 rounded-2xl bg-signal px-9 text-[15px] font-semibold tracking-[-0.01em] text-white shadow-sm outline-none transition-all duration-200 hover:bg-signal/90 active:scale-95 disabled:cursor-not-allowed disabled:opacity-60">
-            Escanear
-          </button>
-        </div>
-        <p id="domain-error" role="alert" class="mt-3 hidden text-left font-mono text-[12px] text-red-600"></p>
-      </form>
-    </section>
-
-    <div id="workspace" class="px-5 py-8 sm:px-8 lg:px-10">
-
-      <div id="connection-note" hidden role="alert" class="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-5 py-4">
-        <p id="connection-note-text" class="text-[13px] text-amber-900"></p>
-        <button type="button" id="connection-retry"
-          class="rounded-xl bg-slate-900 px-4 py-2 text-[13px] font-semibold text-white outline-none transition-all duration-200 hover:bg-slate-800 active:scale-95 disabled:opacity-50">
-          Reintentar
+      <div class="soc-topbar-actions">
+        <p id="billing-status" role="status" class="hidden"></p>
+        <span id="plan-badge">Plan: —</span>
+        <button type="button" id="manage-billing-btn" data-plan-requerido="business" class="hidden soc-btn soc-btn-sm soc-btn-ghost">
+          Gestionar suscripción
         </button>
+        <button type="button" id="sign-out" class="soc-btn soc-btn-sm soc-btn-ghost">Salir</button>
+        <button type="button" id="sign-out-mobile" hidden>Salir</button>
+      </div>
+    </header>
+
+    <div id="workspace">
+
+      <div id="connection-note" hidden role="alert" class="soc-note mb-4">
+        <p id="connection-note-text"></p>
+        <button type="button" id="connection-retry" class="soc-btn soc-btn-sm soc-btn-dark">Reintentar</button>
       </div>
 
-      <section id="panel-resumen" class="panel space-y-6" data-panel="resumen">
-        <div class="flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <h2 class="text-[20px] font-bold tracking-[-0.03em] text-slate-900">Matriz de hallazgos</h2>
-            <p class="mt-1 text-[14px] text-slate-500">Resultado crudo del motor. Sin interpretación de IA.</p>
-          </div>
-          <button type="button" id="rescan-btn" data-plan-requerido="business"
-            class="hidden rounded-xl bg-slate-900 px-4 py-2.5 text-[13px] font-semibold text-white outline-none transition-all duration-200 hover:bg-slate-800 active:scale-95 disabled:opacity-50">
+      <div class="soc-card soc-scanbar">
+        <div class="soc-scanbar-row">
+          <span class="soc-eyebrow soc-scanbar-label">Dominio</span>
+          <form id="scan-form" novalidate>
+            <div class="soc-scan-controls">
+              <div class="soc-scan-field">
+                <label for="domain" class="sr-only">Dominio de su empresa</label>
+                <span aria-hidden="true">https://</span>
+                <input
+                  id="domain" name="domain" type="text" inputmode="url" autocomplete="url"
+                  spellcheck="false" placeholder="suempresa.com" aria-describedby="domain-error"
+                  class="soc-input">
+              </div>
+              <button id="scan-btn" type="submit" class="soc-btn soc-btn-primary">Escanear</button>
+            </div>
+            <p id="domain-error" role="alert" class="hidden"></p>
+          </form>
+          <button type="button" id="rescan-btn" data-plan-requerido="business" class="hidden soc-btn soc-btn-ghost self-start">
             Re-escaneo manual
           </button>
         </div>
+      </div>
 
-        <div id="checkout-note" hidden role="status" class="rounded-xl border border-amber-200 bg-amber-50 px-5 py-4">
-          <p id="checkout-note-text" class="text-[13px] text-amber-900"></p>
+      <section id="panel-resumen" class="panel soc-stack" data-panel="resumen">
+        <div id="checkout-note" hidden role="status" class="soc-note">
+          <p id="checkout-note-text"></p>
         </div>
 
-        <div id="rescan-note" hidden class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-5 py-4">
-          <p class="text-[13px] text-amber-900">
-            <span id="rescan-note-text">Tu plan incluye el escaneo inicial de este dominio.</span>
-          </p>
-          <a href="paquetes.html"
-            class="rounded-xl bg-slate-900 px-4 py-2 text-[13px] font-semibold text-white outline-none transition-all duration-200 hover:bg-slate-800 active:scale-95">
-            Pasar a Business
-          </a>
+        <div id="rescan-note" hidden class="soc-note">
+          <p><span id="rescan-note-text">Tu plan incluye el escaneo inicial de este dominio.</span></p>
+          <a href="paquetes.html" class="soc-btn soc-btn-sm soc-btn-dark">Pasar a Business</a>
         </div>
 
-        <div id="scan-empty" class="rounded-xl border border-dashed border-slate-200 bg-white px-6 py-16 text-center shadow-sm">
-          <p class="font-mono text-[10px] uppercase tracking-[0.18em] text-slate-400">Sin escaneos</p>
-          <p class="mt-4 text-lg font-semibold text-slate-900">El panel está en blanco</p>
-          <p class="mx-auto mt-2 max-w-md text-[14px] leading-relaxed text-slate-500">
+        <div id="scan-empty" class="soc-card soc-empty">
+          <p class="soc-eyebrow">Sin escaneos</p>
+          <p class="mt-3 text-[16px] font-semibold text-slate-900">El panel está en blanco</p>
+          <p class="mx-auto mt-2 max-w-md text-[13px] leading-relaxed text-slate-500">
             Escriba un dominio arriba y pulse Escanear. El motor rellenará el score, los conteos y la matriz.
           </p>
         </div>
 
-        <div id="scan-loading" hidden class="rounded-xl border border-slate-200 bg-white px-6 py-12 text-center shadow-sm">
-          <p class="font-mono text-[10px] uppercase tracking-[0.18em] text-slate-400">Escaneando</p>
-          <p id="loading-host" class="mt-3 text-lg font-semibold text-slate-900">—</p>
-          <p class="mt-2 text-[14px] text-slate-500">Cuatro módulos en paralelo. Suele tardar menos de un minuto.</p>
+        <div id="scan-loading" hidden class="soc-card soc-empty">
+          <p class="soc-eyebrow">Escaneando</p>
+          <p id="loading-host">—</p>
+          <p class="mt-2 text-[13px] text-slate-500">Cuatro módulos en paralelo. Suele tardar menos de un minuto.</p>
+          <div class="soc-progress" aria-hidden="true"></div>
         </div>
 
-        <div id="scan-results" hidden class="space-y-6">
-          <div id="coverage-note" hidden role="status" class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-5 py-4">
-            <p id="coverage-note-text" class="text-[13px] text-amber-900"></p>
-            <button type="button" id="coverage-retry" hidden
-              class="rounded-xl bg-slate-900 px-4 py-2 text-[13px] font-semibold text-white outline-none transition-all duration-200 hover:bg-slate-800 active:scale-95 disabled:cursor-not-allowed disabled:opacity-50">
-              Reintentar análisis
-            </button>
+        <div id="scan-results" hidden class="soc-stack">
+          <div id="coverage-note" hidden role="status" class="soc-note">
+            <p id="coverage-note-text"></p>
+            <button type="button" id="coverage-retry" hidden class="soc-btn soc-btn-sm soc-btn-dark">Reintentar análisis</button>
           </div>
 
-          <div class="grid gap-3 sm:grid-cols-4">
-            <article class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-              <p class="font-mono text-[10px] uppercase tracking-[0.14em] text-slate-400">Score</p>
+          <div class="soc-kpis">
+            <article class="soc-card soc-kpi soc-kpi-score">
+              <p class="soc-eyebrow soc-kpi-head">Security Score</p>
               <p id="stat-score" class="mt-2 text-[32px] font-extrabold tracking-[-0.05em] text-slate-900">—</p>
+              <p class="soc-kpi-foot">Escala 0–100</p>
             </article>
-            <article class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-              <p class="font-mono text-[10px] uppercase tracking-[0.14em] text-slate-400">Críticos</p>
+            <article class="soc-card soc-kpi">
+              <p class="soc-eyebrow soc-kpi-head"><span class="soc-dot bg-signal"></span>Críticos</p>
               <p id="stat-critical" class="mt-2 text-[32px] font-extrabold tracking-[-0.05em] text-emerald-600">0</p>
+              <p class="soc-kpi-foot">Atención inmediata</p>
             </article>
-            <article class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-              <p class="font-mono text-[10px] uppercase tracking-[0.14em] text-slate-400">Altos</p>
+            <article class="soc-card soc-kpi">
+              <p class="soc-eyebrow soc-kpi-head"><span class="soc-dot bg-orange-500"></span>Altos</p>
               <p id="stat-high" class="mt-2 text-[32px] font-extrabold tracking-[-0.05em] text-emerald-600">0</p>
+              <p class="soc-kpi-foot">Prioridad alta</p>
             </article>
-            <article class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-              <p class="font-mono text-[10px] uppercase tracking-[0.14em] text-slate-400">Dominio</p>
-              <p id="stat-domain" class="mt-3 text-[14px] font-semibold tracking-[-0.02em] text-slate-900">—</p>
+            <article class="soc-card soc-kpi">
+              <p class="soc-eyebrow soc-kpi-head"><span class="soc-dot bg-amber-500"></span>Medios</p>
+              <p class="soc-kpi-value soc-kpi-medium">0</p>
+              <p class="soc-kpi-foot">A corregir</p>
+            </article>
+            <article class="soc-card soc-kpi">
+              <p class="soc-eyebrow soc-kpi-head">Cobertura de módulos</p>
+              <p class="soc-kpi-value soc-kpi-coverage">—</p>
+              <div class="soc-meter" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
             </article>
           </div>
 
-          <div class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-            <table class="w-full text-left text-[13px]">
-              <thead class="border-b border-slate-200 bg-white font-mono text-[10px] uppercase tracking-[0.14em] text-slate-400">
-                <tr>
-                  <th class="px-4 py-3 font-medium">Severidad</th>
-                  <th class="px-4 py-3 font-medium">Código</th>
-                  <th class="px-4 py-3 font-medium">Hallazgo</th>
-                  <th class="hidden px-4 py-3 font-medium sm:table-cell">Módulo</th>
-                </tr>
-              </thead>
-              <tbody id="findings-body"></tbody>
-            </table>
+          <div class="soc-card overflow-hidden">
+            <div class="soc-card-head">
+              <div class="min-w-0">
+                <h2 class="soc-card-title">Matriz de hallazgos</h2>
+                <p class="soc-subtitle">Resultado crudo del motor. Sin interpretación de IA.</p>
+              </div>
+              <div class="flex min-w-0 items-center gap-2">
+                <span class="soc-eyebrow">Objetivo</span>
+                <p id="stat-domain">—</p>
+              </div>
+            </div>
+            <div class="soc-table-wrap">
+              <table class="soc-table">
+                <thead>
+                  <tr>
+                    <th>Severidad</th>
+                    <th>Código</th>
+                    <th>Hallazgo</th>
+                    <th>Módulo</th>
+                  </tr>
+                </thead>
+                <tbody id="findings-body"></tbody>
+              </table>
+            </div>
           </div>
 
-          <div id="remediation-panel" hidden class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-            <div class="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <p class="font-mono text-[10px] uppercase tracking-[0.14em] text-slate-400">Gemini</p>
-                <h3 class="mt-1 text-[16px] font-bold tracking-[-0.03em] text-slate-900">Plan de acción ejecutivo</h3>
-                <p class="mt-1 max-w-lg text-[13px] leading-relaxed text-slate-500">
+          <div id="remediation-panel" hidden class="soc-card overflow-hidden">
+            <div class="soc-card-head">
+              <div class="min-w-0">
+                <h3 class="soc-card-title">Plan de acción ejecutivo (IA)</h3>
+                <p class="soc-subtitle">
                   Traduce los hallazgos críticos y altos ya confirmados por el motor. No diagnostica nada nuevo.
                 </p>
               </div>
-              <button type="button" id="remediation-generate-btn"
-                class="rounded-xl bg-slate-900 px-4 py-2.5 text-[13px] font-semibold text-white outline-none transition-all duration-200 hover:bg-slate-800 active:scale-95 disabled:cursor-wait disabled:opacity-60">
+              <button type="button" id="remediation-generate-btn" class="soc-btn soc-btn-dark">
                 Generar Plan de Acción Ejecutivo (IA)
               </button>
-              <a id="remediation-upsell" href="paquetes.html" hidden
-                class="inline-flex items-center gap-2 rounded-xl bg-signal px-4 py-2.5 text-[13px] font-semibold text-white outline-none transition-all duration-200 hover:bg-signal/90 focus-visible:ring-4 focus-visible:ring-signal/25 active:scale-95">
+              <a id="remediation-upsell" href="paquetes.html" hidden class="soc-btn soc-btn-primary">
                 <svg viewBox="0 0 24 24" class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.5" y="10.5" width="15" height="10.5" rx="1.5"/><path d="M8 10.5V7.4a4 4 0 0 1 8 0v3.1"/></svg>
                 Desbloquear con Starter — $19
               </a>
             </div>
-            <p id="remediation-status" role="status" class="mt-3 text-[12px] text-slate-500"></p>
-            <div id="remediation-body" hidden class="markdown-body mt-4 border-t border-slate-100 pt-4 text-[14px] leading-relaxed text-slate-800"></div>
+            <p id="remediation-status" role="status" class="soc-status"></p>
+            <div id="remediation-body" hidden class="markdown-body"></div>
           </div>
         </div>
       </section>
 
-      <section id="panel-dominios" class="panel space-y-6" data-panel="dominios" hidden>
-        <div class="flex flex-wrap items-end justify-between gap-4">
+      <section id="panel-dominios" class="panel soc-stack" data-panel="dominios" hidden>
+        <div class="soc-section-head">
           <div>
-            <h2 class="text-[20px] font-bold tracking-[-0.03em] text-slate-900">Mis dominios</h2>
-            <p id="domains-caption" class="mt-1 text-[14px] text-slate-500">Aún no hay dominios en monitoreo.</p>
+            <h2 class="soc-title">Mis dominios</h2>
+            <p id="domains-caption" class="soc-subtitle">Aún no hay dominios en monitoreo.</p>
           </div>
-          <div class="flex items-center gap-3">
-            <span id="domains-quota" class="rounded-full border border-slate-200 bg-white px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.14em] text-slate-500 shadow-sm">0 / 1</span>
-            <button type="button" id="add-domain-btn"
-              class="rounded-xl border border-slate-900 px-4 py-2.5 text-[13px] font-semibold text-slate-900 outline-none transition-all duration-200 hover:bg-slate-900 hover:text-white active:scale-95 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent disabled:hover:text-slate-900">
-              Añadir dominio
-            </button>
+          <div class="flex items-center gap-2">
+            <span id="domains-quota" class="text-slate-500">0 / 1</span>
+            <button type="button" id="add-domain-btn" class="soc-btn soc-btn-dark">Añadir dominio</button>
           </div>
         </div>
 
-        <div id="domains-quota-note" hidden class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-5 py-4">
-          <p class="text-[13px] text-amber-900">
-            <span id="domains-quota-text">Has alcanzado el límite de dominios de tu plan.</span>
-          </p>
-          <a href="paquetes.html"
-            class="rounded-xl bg-slate-900 px-4 py-2 text-[13px] font-semibold text-white outline-none transition-all duration-200 hover:bg-slate-800 active:scale-95">
-            Ampliar plan
-          </a>
+        <div id="domains-quota-note" hidden class="soc-note">
+          <p><span id="domains-quota-text">Has alcanzado el límite de dominios de tu plan.</span></p>
+          <a href="paquetes.html" class="soc-btn soc-btn-sm soc-btn-dark">Ampliar plan</a>
         </div>
 
-        <ul id="domain-list" class="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white shadow-sm"></ul>
+        <ul id="domain-list" class="soc-card"></ul>
       </section>
 
       <section id="panel-reportes" class="panel" data-panel="reportes" data-plan-requerido="starter" hidden>
-        <article id="reportes-locked" hidden class="rounded-xl border border-slate-200 bg-white px-6 py-12 text-center shadow-sm">
-          <span class="mx-auto grid h-11 w-11 place-items-center rounded-xl bg-slate-900 text-white">
+        <article id="reportes-locked" hidden class="soc-card soc-empty">
+          <span class="mx-auto grid h-10 w-10 place-items-center rounded-md bg-slate-900 text-white">
             <svg viewBox="0 0 24 24" class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.5" y="10.5" width="15" height="10.5" rx="1.5"/><path d="M8 10.5V7.4a4 4 0 0 1 8 0v3.1"/></svg>
           </span>
-          <h2 class="mt-5 text-[18px] font-bold tracking-[-0.03em] text-slate-900">Reportes IA</h2>
-          <p class="mx-auto mt-2 max-w-md text-[14px] leading-relaxed text-slate-500">
+          <h2 class="soc-title mt-4">Reportes IA</h2>
+          <p class="mx-auto mt-2 max-w-md text-[13px] leading-relaxed text-slate-500">
             El PDF ejecutivo explica cada hallazgo en lenguaje de negocio, con sus pasos de remediación. Pago único, sin suscripción.
           </p>
-          <a id="reportes-upsell" href="paquetes.html"
-            class="mt-6 inline-flex rounded-xl bg-signal px-5 py-3 text-[14px] font-semibold text-white outline-none transition-all duration-200 hover:bg-signal/90 focus-visible:ring-4 focus-visible:ring-signal/25 active:scale-95">
-            Desbloquear con Starter — $19
-          </a>
+          <a id="reportes-upsell" href="paquetes.html" class="soc-btn soc-btn-primary mt-5">Desbloquear con Starter — $19</a>
         </article>
-        <div id="reportes-unlocked" class="space-y-6">
+        <div id="reportes-unlocked" class="soc-stack">
           <div>
-            <h2 class="text-[20px] font-bold tracking-[-0.03em] text-slate-900">Reportes IA</h2>
-            <p class="mt-1 text-[14px] text-slate-500">Traducción a lenguaje de negocio y PDF ejecutivo.</p>
+            <h2 class="soc-title">Reportes IA</h2>
+            <p class="soc-subtitle">Traducción a lenguaje de negocio y PDF ejecutivo.</p>
           </div>
-          <article class="rounded-xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
-            <p id="report-domain" class="font-mono text-[10px] uppercase tracking-[0.16em] text-slate-400">Sin escaneo</p>
-            <h3 class="mt-3 text-[18px] font-bold tracking-[-0.03em] text-slate-900">Reporte ejecutivo</h3>
-            <p class="mt-2 max-w-lg text-[14px] leading-relaxed text-slate-500">
-              Incluye impacto de negocio, pasos de remediación y el Security Score. No altera los hallazgos del motor.
-            </p>
-            <button type="button" id="download-pdf" data-plan-requerido="starter"
-              class="mt-6 rounded-xl bg-signal px-5 py-3 text-[14px] font-semibold text-white outline-none transition-all duration-200 hover:bg-signal/90 active:scale-95">
-              Descargar PDF
-            </button>
-            <p id="pdf-status" role="status" class="mt-3 text-[12px] text-slate-500"></p>
+          <article class="soc-card">
+            <div class="soc-card-head">
+              <h3 class="soc-card-title">Reporte ejecutivo</h3>
+              <p id="report-domain">Sin escaneo</p>
+            </div>
+            <div class="soc-card-body">
+              <p class="max-w-lg text-[13px] leading-relaxed text-slate-600">
+                Incluye impacto de negocio, pasos de remediación y el Security Score. No altera los hallazgos del motor.
+              </p>
+              <button type="button" id="download-pdf" data-plan-requerido="starter" class="soc-btn soc-btn-primary mt-4">Descargar PDF</button>
+              <p id="pdf-status" role="status" class="soc-status"></p>
+            </div>
           </article>
         </div>
       </section>
 
       <section id="panel-api" class="panel" data-panel="api" data-plan-requerido="agencia" hidden>
-        <div id="api-unlocked" class="space-y-6">
+        <div id="api-unlocked" class="soc-stack">
           <div>
-            <h2 class="text-[20px] font-bold tracking-[-0.03em] text-slate-900">API / Integraciones</h2>
-            <p class="mt-1 text-[14px] text-slate-500">Credenciales para el canal MSP. No las comparta fuera del equipo.</p>
+            <h2 class="soc-title">API / Integraciones</h2>
+            <p class="soc-subtitle">Credenciales para el canal MSP. No las comparta fuera del equipo.</p>
           </div>
-          <article class="rounded-xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
-            <p class="font-mono text-[10px] uppercase tracking-[0.16em] text-slate-400">Endpoint</p>
-            <p id="api-endpoint" class="mt-3 break-all font-mono text-[13px] text-slate-900">https://zonguarn.onrender.com/api/v1/scan</p>
+          <article class="soc-card">
+            <div class="soc-card-head"><p class="soc-eyebrow">Endpoint</p></div>
+            <div class="soc-card-body">
+              <p id="api-endpoint" class="soc-code">https://zonguarn.onrender.com/api/v1/scan</p>
+            </div>
           </article>
 
-          <article class="rounded-xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
-            <div class="flex flex-wrap items-start justify-between gap-4">
-              <div>
-                <p class="font-mono text-[10px] uppercase tracking-[0.16em] text-slate-400">API key</p>
-                <p id="api-key-current" class="mt-3 font-mono text-[13px] text-slate-500">Sin API key activa.</p>
+          <article class="soc-card soc-key-card">
+            <div class="soc-card-head">
+              <div class="min-w-0">
+                <p class="soc-eyebrow">API key</p>
+                <p id="api-key-current" class="mt-1 font-mono text-[12.5px] text-slate-600">Sin API key activa.</p>
               </div>
-              <div class="flex items-center gap-2">
-                <button type="button" id="api-key-revoke" hidden
-                  class="rounded-xl border border-slate-200 px-4 py-2.5 text-[13px] font-semibold text-slate-600 outline-none transition-all duration-200 hover:border-red-600 hover:text-red-600 active:scale-95 disabled:opacity-50">
-                  Revocar
-                </button>
-                <button type="button" id="api-key-generate"
-                  class="rounded-xl bg-slate-900 px-4 py-2.5 text-[13px] font-semibold text-white outline-none transition-all duration-200 hover:bg-slate-800 active:scale-95 disabled:opacity-50">
-                  Generar / Rotar API Key
-                </button>
+              <div class="flex flex-wrap items-center gap-2">
+                <button type="button" id="api-key-revoke" hidden class="soc-btn soc-btn-ghost soc-btn-danger">Revocar</button>
+                <button type="button" id="api-key-generate" class="soc-btn soc-btn-dark">Generar / Rotar API Key</button>
               </div>
             </div>
+            <div class="soc-card-body soc-key-body">
+              <div id="api-key-reveal" hidden class="space-y-3">
+                <p class="soc-note">Copie la clave ahora: no se volverá a mostrar. Zonguarn solo conserva su huella.</p>
+                <div class="flex items-center gap-2">
+                  <code id="api-key-value" class="soc-code min-w-0 flex-1"></code>
+                  <button type="button" id="api-key-copy" class="soc-btn soc-btn-ghost shrink-0">Copiar</button>
+                </div>
+                <div>
+                  <p class="soc-eyebrow">Ejemplo</p>
+                  <pre id="api-key-curl"></pre>
+                </div>
+              </div>
+              <p id="api-key-status" role="status" class="soc-status"></p>
+            </div>
+          </article>
 
-            <div id="api-key-reveal" hidden class="mt-6 space-y-4">
-              <p class="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-[13px] text-amber-900">
-                Copie la clave ahora: no se volverá a mostrar. Zonguarn solo conserva su huella.
+          <article class="soc-card">
+            <div class="soc-card-head"><p class="soc-eyebrow">Marca blanca</p></div>
+            <div class="soc-card-body">
+              <p class="max-w-lg text-[13px] leading-relaxed text-slate-600">
+                Sustituye la identidad de Zonguarn en los reportes PDF. Déjelo vacío para usar la marca por defecto.
               </p>
-              <div class="flex items-center gap-2">
-                <code id="api-key-value" class="min-w-0 flex-1 break-all rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 font-mono text-[12px] text-slate-900"></code>
-                <button type="button" id="api-key-copy"
-                  class="shrink-0 rounded-xl border border-slate-200 px-3 py-2.5 text-[12px] font-semibold text-slate-700 outline-none transition-all duration-200 hover:border-slate-900 active:scale-95">
-                  Copiar
-                </button>
-              </div>
-              <div>
-                <p class="font-mono text-[10px] uppercase tracking-[0.16em] text-slate-400">Ejemplo</p>
-                <pre id="api-key-curl" class="mt-2 overflow-x-auto rounded-xl bg-slate-900 px-4 py-3 font-mono text-[12px] leading-relaxed text-slate-100"></pre>
-              </div>
+              <form id="branding-form" novalidate class="mt-4 grid max-w-xl gap-3">
+                <label class="soc-field">
+                  <span>Nombre comercial</span>
+                  <input id="brand-name" name="brand_name" type="text" maxlength="80" autocomplete="organization"
+                    placeholder="Acme Seguridad MSP" class="soc-input">
+                </label>
+                <label class="soc-field">
+                  <span>URL del logo</span>
+                  <input id="brand-logo-url" name="brand_logo_url" type="url" inputmode="url" spellcheck="false"
+                    placeholder="https://cdn.suagencia.com/logo.png" class="soc-input soc-input-mono">
+                  <span class="text-[11px] font-normal text-slate-500">HTTPS público o data:image/ (PNG, JPEG, GIF o WebP).</span>
+                </label>
+                <div class="flex items-center gap-3">
+                  <button type="submit" id="branding-save" class="soc-btn soc-btn-dark">Guardar marca</button>
+                  <p id="branding-status" role="status" class="text-[12px] text-slate-500"></p>
+                </div>
+              </form>
             </div>
-            <p id="api-key-status" role="status" class="mt-3 text-[12px] text-slate-500"></p>
-          </article>
-
-          <article class="rounded-xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
-            <p class="font-mono text-[10px] uppercase tracking-[0.16em] text-slate-400">Marca blanca</p>
-            <p class="mt-2 max-w-lg text-[14px] leading-relaxed text-slate-500">
-              Sustituye la identidad de Zonguarn en los reportes PDF. Déjelo vacío para usar la marca por defecto.
-            </p>
-            <form id="branding-form" novalidate class="mt-6 grid max-w-xl gap-4">
-              <label class="grid gap-1.5">
-                <span class="text-[13px] font-medium text-slate-700">Nombre comercial</span>
-                <input id="brand-name" name="brand_name" type="text" maxlength="80" autocomplete="organization"
-                  placeholder="Acme Seguridad MSP"
-                  class="h-11 rounded-xl border border-slate-200 bg-white px-4 text-[14px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900">
-              </label>
-              <label class="grid gap-1.5">
-                <span class="text-[13px] font-medium text-slate-700">URL del logo</span>
-                <input id="brand-logo-url" name="brand_logo_url" type="url" inputmode="url" spellcheck="false"
-                  placeholder="https://cdn.suagencia.com/logo.png"
-                  class="h-11 rounded-xl border border-slate-200 bg-white px-4 font-mono text-[13px] text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900">
-                <span class="text-[12px] text-slate-400">HTTPS público o data:image/ (PNG, JPEG, GIF o WebP).</span>
-              </label>
-              <div class="flex items-center gap-3">
-                <button type="submit" id="branding-save"
-                  class="rounded-xl bg-slate-900 px-4 py-2.5 text-[13px] font-semibold text-white outline-none transition-all duration-200 hover:bg-slate-800 active:scale-95 disabled:opacity-50">
-                  Guardar marca
-                </button>
-                <p id="branding-status" role="status" class="text-[12px] text-slate-500"></p>
-              </div>
-            </form>
           </article>
         </div>
       </section>
@@ -395,37 +685,216 @@
 <div id="add-domain-modal" hidden class="fixed inset-0 z-50 flex items-center justify-center p-4">
   <div class="absolute inset-0 bg-slate-900/40" data-close-add-domain></div>
   <div role="dialog" aria-modal="true" aria-labelledby="add-domain-title"
-    class="relative w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
-    <h2 id="add-domain-title" class="text-[18px] font-bold tracking-[-0.03em] text-slate-900">Nuevo dominio</h2>
-    <p class="mt-1 text-[13px] text-slate-500">Se registrará en el cupo de tu plan. El primer escaneo se lanza desde el panel.</p>
-    <form id="add-domain-form" class="mt-5 space-y-4" novalidate>
-      <label class="grid gap-1.5">
-        <span class="text-[13px] font-medium text-slate-700">Dominio</span>
+    class="soc-card relative w-full max-w-md p-5 shadow-xl">
+    <h2 id="add-domain-title" class="text-[16px] font-bold tracking-[-0.02em] text-slate-900">Nuevo dominio</h2>
+    <p class="soc-subtitle">Se registrará en el cupo de tu plan. El primer escaneo se lanza desde el panel.</p>
+    <form id="add-domain-form" class="mt-4 space-y-3" novalidate>
+      <label class="soc-field">
+        <span>Dominio</span>
         <input id="add-domain-input" name="domain" type="text" inputmode="url" autocomplete="url"
-          spellcheck="false" placeholder="cliente.com"
-          class="h-11 rounded-xl border border-slate-200 bg-white px-4 text-[14px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900">
+          spellcheck="false" placeholder="cliente.com" class="soc-input soc-input-mono">
       </label>
-      <label id="add-domain-client-wrap" hidden class="grid gap-1.5">
-        <span class="text-[13px] font-medium text-slate-700">Cliente (opcional)</span>
-        <select id="add-domain-client"
-          class="h-11 rounded-xl border border-slate-200 bg-white px-3 text-[14px] text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900">
+      <label id="add-domain-client-wrap" hidden class="soc-field">
+        <span>Cliente (opcional)</span>
+        <select id="add-domain-client" class="soc-input">
           <option value="">Sin asociar</option>
         </select>
       </label>
       <p id="add-domain-error" role="alert" class="hidden font-mono text-[12px] text-red-600"></p>
-      <div class="flex items-center justify-end gap-3 pt-1">
-        <button type="button" id="add-domain-cancel"
-          class="rounded-xl px-4 py-2.5 text-[13px] font-medium text-slate-500 outline-none transition-all duration-200 hover:text-slate-900 active:scale-95">
-          Cancelar
-        </button>
-        <button type="submit" id="add-domain-save"
-          class="rounded-xl bg-slate-900 px-4 py-2.5 text-[13px] font-semibold text-white outline-none transition-all duration-200 hover:bg-slate-800 active:scale-95 disabled:opacity-50">
-          Guardar
-        </button>
+      <div class="flex items-center justify-end gap-2 pt-1">
+        <button type="button" id="add-domain-cancel" class="soc-btn soc-btn-ghost">Cancelar</button>
+        <button type="submit" id="add-domain-save" class="soc-btn soc-btn-dark">Guardar</button>
       </div>
     </form>
   </div>
 </div>
+
+<!-- Solo presentación: menú móvil, KPI derivados y formato del informe.
+     Lee lo que ya pintó el script principal y no altera su lógica. -->
+<script>
+  (() => {
+    const app = document.getElementById('app');
+    const menuBtn = document.querySelector('.soc-menu-btn');
+    const setMenu = (open) => {
+      app.classList.toggle('soc-menu-open', open);
+      menuBtn.setAttribute('aria-expanded', String(open));
+      menuBtn.setAttribute('aria-label', open ? 'Cerrar menú' : 'Abrir menú');
+    };
+    menuBtn.addEventListener('click', () => setMenu(!app.classList.contains('soc-menu-open')));
+    document.querySelector('.soc-backdrop').addEventListener('click', () => setMenu(false));
+    document.querySelector('.soc-nav').addEventListener('click', (event) => {
+      if (event.target.closest('.nav-item')) setMenu(false);
+    });
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && app.classList.contains('soc-menu-open')) {
+        setMenu(false);
+        menuBtn.focus();
+      }
+    });
+
+    const body = document.getElementById('findings-body');
+    const score = document.getElementById('stat-score');
+    const coverageNote = document.getElementById('coverage-note');
+    const coverageText = document.getElementById('coverage-note-text');
+    const medium = document.querySelector('.soc-kpi-medium');
+    const coverage = document.querySelector('.soc-kpi-coverage');
+    const meter = document.querySelector('.soc-meter');
+    const TOKEN = /((?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d{1,5})?)|(\bpuerto\s+)(\d{1,5})\b/gi;
+
+    function markTokens(cell) {
+      const text = cell.textContent;
+      TOKEN.lastIndex = 0;
+      if (!TOKEN.test(text)) return;
+      TOKEN.lastIndex = 0;
+      const parts = document.createDocumentFragment();
+      let last = 0;
+      for (const match of text.matchAll(TOKEN)) {
+        const value = match[1] || match[3];
+        const start = match.index + (match[2] ? match[2].length : 0);
+        parts.append(text.slice(last, start));
+        const token = document.createElement('span');
+        token.className = 'soc-token';
+        token.textContent = value;
+        parts.append(token);
+        last = start + value.length;
+      }
+      parts.append(text.slice(last));
+      cell.replaceChildren(parts);
+    }
+
+    function readCoverage() {
+      if (coverageNote.hidden) return { measured: 4, total: 4 };
+      const text = coverageText.textContent;
+      const pair = text.match(/(\d+) de (\d+) módulos/);
+      if (pair) return { measured: Number(pair[1]), total: Number(pair[2]) };
+      const none = text.match(/Ninguno de los (\d+) módulos/);
+      if (none) return { measured: 0, total: Number(none[1]) };
+      return null;
+    }
+
+    function syncKpis() {
+      const rows = [...body.querySelectorAll('tr')].filter((row) => row.children.length === 4);
+      const count = rows.filter((row) => row.children[0].textContent.trim() === 'MEDIO').length;
+      const incomplete = score.textContent.trim() === 'Análisis incompleto';
+      score.classList.toggle('soc-score-text', incomplete);
+      medium.textContent = String(count);
+      medium.className = `soc-kpi-value soc-kpi-medium ${count ? 'is-warn' : incomplete ? 'is-muted' : 'is-ok'}`;
+
+      const cover = readCoverage();
+      const warn = Boolean(cover && cover.measured < cover.total);
+      coverage.textContent = cover ? `${cover.measured}/${cover.total}` : '—';
+      coverage.className = `soc-kpi-value soc-kpi-coverage${warn ? ' is-warn' : ''}`;
+      meter.classList.toggle('is-warn', warn);
+      [...meter.children].forEach((bar, index) => bar.classList.toggle('on', Boolean(cover && index < cover.measured)));
+
+      rows.forEach((row) => markTokens(row.children[2]));
+    }
+
+    const findingsObserver = new MutationObserver(() => {
+      syncKpis();
+      findingsObserver.takeRecords();
+    });
+    findingsObserver.observe(body, { childList: true });
+
+    /* El renderizador deja los pasos numerados como texto suelto. Se agrupan
+       en listas y se destacan el código y la prioridad de cada hallazgo. */
+    const report = document.getElementById('remediation-body');
+    const CODE = /^(\d+[.)]?\s+)?([A-Z0-9]+(?:_[A-Z0-9]+)+)\s*[—–:-]?\s*/;
+
+    function splitLines(node) {
+      const lines = [[]];
+      [...node.childNodes].forEach((child) => {
+        if (child.nodeName === 'BR') lines.push([]);
+        else lines[lines.length - 1].push(child);
+      });
+      return lines.filter((line) => line.some((child) => child.textContent.trim()));
+    }
+
+    function toList(paragraph) {
+      const lines = splitLines(paragraph);
+      const numbered = lines.length && lines.every((line) => line[0].nodeType === 3 && /^\s*\d+[.)]\s+/.test(line[0].textContent));
+      if (!numbered) return false;
+      const list = document.createElement('ol');
+      list.start = parseInt(lines[0][0].textContent, 10) || 1;
+      lines.forEach((line) => {
+        line[0].textContent = line[0].textContent.replace(/^\s*\d+[.)]\s+/, '');
+        const item = document.createElement('li');
+        item.append(...line);
+        list.append(item);
+      });
+      paragraph.replaceWith(list);
+      return true;
+    }
+
+    /* Sin líneas en blanco, el texto queda suelto entre encabezados: se
+       envuelve en párrafos para darle el mismo formato. */
+    function wrapLooseText() {
+      const blocks = new Set(['P', 'H2', 'H3', 'H4', 'PRE', 'UL', 'OL']);
+      let run = null;
+      [...report.childNodes].forEach((node) => {
+        if (blocks.has(node.nodeName)) { run = null; return; }
+        if (!run) {
+          run = document.createElement('p');
+          report.insertBefore(run, node);
+        }
+        run.append(node);
+      });
+    }
+
+    function formatReport() {
+      wrapLooseText();
+      [...report.children].forEach((node) => {
+        if (node.nodeName !== 'P') return;
+        if (!node.textContent.trim()) { node.remove(); return; }
+        while (node.firstChild && node.firstChild.nodeName === 'BR') node.firstChild.remove();
+        while (node.lastChild && node.lastChild.nodeName === 'BR') node.lastChild.remove();
+      });
+      report.querySelectorAll('pre > code').forEach((code) => {
+        const first = code.firstChild;
+        if (first && first.nodeType === 3 && /^[a-z0-9+#-]{1,15}$/i.test(first.textContent.trim()) && first.nextSibling && first.nextSibling.nodeName === 'BR') {
+          first.nextSibling.remove();
+          first.remove();
+        }
+      });
+
+      const headings = [...report.querySelectorAll('h2')];
+      if (headings[0] && !CODE.test(headings[0].textContent.trim()) && !/resumen ejecutivo/i.test(headings[0].textContent)) {
+        headings[0].classList.add('soc-md-title');
+      }
+      report.querySelectorAll('h2, h3').forEach((heading) => {
+        const match = heading.textContent.trim().match(CODE);
+        if (!match) return;
+        const rest = heading.textContent.trim().slice(match[0].length);
+        const chip = document.createElement('span');
+        chip.className = 'soc-md-code';
+        chip.textContent = match[2];
+        heading.replaceChildren(chip, rest);
+        if (heading.nodeName === 'H3') {
+          const promoted = document.createElement('h2');
+          promoted.append(...heading.childNodes);
+          heading.replaceWith(promoted);
+        }
+      });
+
+      report.querySelectorAll('p').forEach((paragraph) => {
+        if (toList(paragraph)) return;
+        const lead = paragraph.firstElementChild;
+        if (lead && lead.nodeName === 'STRONG' && /^prioridad:?$/i.test(lead.textContent.trim()) && !paragraph.querySelector('br')) {
+          const text = paragraph.textContent.toLowerCase();
+          paragraph.classList.add('soc-md-priority');
+          if (/cr[ií]tic/.test(text)) paragraph.classList.add('is-critical');
+          else if (/alta/.test(text)) paragraph.classList.add('is-high');
+        }
+      });
+    }
+
+    const reportObserver = new MutationObserver(() => {
+      formatReport();
+      reportObserver.takeRecords();
+    });
+    reportObserver.observe(report, { childList: true });
+  })();
+</script>
 
 <script type="module">
   import {

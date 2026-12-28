@@ -165,6 +165,63 @@ class TestWhitelist(unittest.TestCase):
         with self.assertRaises(ai_remediation.RemediationUnavailable):
             ai_remediation.enforce_whitelist("## INVENTADO\ntexto", [{"code": "REAL"}])
 
+    def test_acepta_variantes_del_encabezado_de_codigo(self):
+        findings = [{"code": "SSL_CERT_EXPIRED", "title": "Certificado"}]
+        for heading in (
+            "## **SSL_CERT_EXPIRED** — Certificado",
+            "## 1. SSL_CERT_EXPIRED — Certificado",
+            "### SSL_CERT_EXPIRED — Certificado",
+            "## `SSL_CERT_EXPIRED` — Certificado",
+            "### 2) **`SSL_CERT_EXPIRED`** — Certificado",
+            "## **1. SSL_CERT_EXPIRED — Certificado**",
+        ):
+            with self.subTest(heading=heading):
+                raw = f"# Plan\n## Resumen ejecutivo\nResumen.\n{heading}\n### Pasos técnicos\n1. Renovar."
+                cleaned = ai_remediation.enforce_whitelist(raw, findings)
+                self.assertEqual(cleaned, raw)
+
+    def test_h3_descarta_codigos_inventados_y_conserva_subsecciones(self):
+        raw = (
+            "### SSL_CERT_EXPIRED — ok\n"
+            "### Verificación\nComprobar.\n"
+            "### CVE_INVENTADA — no\nInventado.\n"
+            "### Pasos técnicos\nTambién fuera.\n"
+            "### HDR_HSTS_MISSING — ok\nConfigurar HSTS."
+        )
+        cleaned = ai_remediation.enforce_whitelist(
+            raw, [{"code": "SSL_CERT_EXPIRED"}, {"code": "HDR_HSTS_MISSING"}]
+        )
+        self.assertIn("### Verificación\nComprobar.", cleaned)
+        self.assertIn("Configurar HSTS.", cleaned)
+        self.assertNotIn("CVE_INVENTADA", cleaned)
+        self.assertNotIn("También fuera.", cleaned)
+
+    def test_quita_el_bloque_markdown_que_envuelve_la_respuesta(self):
+        findings = [{"code": "SSL_CERT_EXPIRED"}]
+        for language in ("markdown", "md", ""):
+            with self.subTest(language=language):
+                raw = f"```{language}\n{PLAN_MD}```"
+                self.assertEqual(ai_remediation.enforce_whitelist(raw, findings), PLAN_MD.strip())
+
+    def test_conserva_bloques_de_codigo_internos(self):
+        findings = [{"code": "SSL_CERT_EXPIRED"}]
+        body = "## SSL_CERT_EXPIRED\n```bash\nopenssl x509\n```"
+        self.assertEqual(ai_remediation.enforce_whitelist(body, findings), body)
+        self.assertEqual(
+            ai_remediation.enforce_whitelist(f"```markdown\n{body}\n```", findings), body
+        )
+        two_blocks = "```\ninicio\n```\n## SSL_CERT_EXPIRED\n```\nfin\n```"
+        self.assertEqual(ai_remediation.enforce_whitelist(two_blocks, findings), two_blocks)
+
+    def test_sin_secciones_validas_registra_el_inicio_de_la_respuesta(self):
+        raw = "Texto libre. " + "x" * 400 + "FINAL"
+        with self.assertLogs("zonguarn.remediation", level="WARNING") as logs:
+            with self.assertRaises(ai_remediation.RemediationUnavailable):
+                ai_remediation.enforce_whitelist(raw, [{"code": "REAL"}])
+        message = logs.output[-1]
+        self.assertIn(raw[:300], message)
+        self.assertNotIn(raw[:301], message)
+
 
 class TestGenerateRemediation(unittest.TestCase):
     def test_llama_a_gemini_con_prompt_estricto_y_filtra(self):
@@ -180,6 +237,18 @@ class TestGenerateRemediation(unittest.TestCase):
         self.assertIn("acme.com", kwargs["contents"])
         self.assertIn("SSL_CERT_EXPIRED", kwargs["contents"])
         self.assertIn("No diagnosticas", kwargs["config"].system_instruction)
+
+    def test_usa_razonamiento_bajo_y_temperatura_por_defecto(self):
+        client = mock.Mock()
+        client.models.generate_content.return_value = mock.Mock(text=PLAN_MD)
+        ai_remediation.generate_remediation(
+            "acme.com",
+            [{"code": "SSL_CERT_EXPIRED", "severity": "critical", "title": "Cert"}],
+            client=client,
+        )
+        config = client.models.generate_content.call_args.kwargs["config"]
+        self.assertEqual(config.thinking_config.thinking_level, "LOW")
+        self.assertIsNone(config.temperature)
 
     def test_modelo_por_defecto_sin_variable_de_entorno(self):
         client = mock.Mock()

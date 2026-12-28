@@ -47,7 +47,17 @@ MAX_EVIDENCE_CHARS = 600
 MAX_MARKDOWN_CHARS = 30_000
 SCAN_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 _SUMMARY_HEADING = re.compile(r"^##\s+resumen ejecutivo\b", re.IGNORECASE)
-_CODE_HEADING = re.compile(r"^##\s+`?([A-Z0-9][A-Z0-9_]{2,119})`?")
+# `## CODE`, `### CODE`, `## 1. CODE`, `## **CODE**`, ``## `CODE` `` y sus
+# combinaciones (`### **1. `CODE`**`). El grupo 1 es el código.
+_CODE_HEADING = re.compile(
+    r"^#{2,3}[ \t]+"
+    r"(?:\*\*)?[ \t]*"
+    r"(?:\d+(?:\.\d+)*[.):\-]?[ \t]+)?"
+    r"(?:\*\*)?[ \t]*"
+    r"`?([A-Z0-9][A-Z0-9_]{2,119})(?![A-Za-z0-9_])"
+)
+_OUTER_FENCE = re.compile(r"^(`{3,})[ \t]*(markdown|md)?[ \t]*$", re.IGNORECASE)
+_LOG_PREVIEW_CHARS = 300
 
 SYSTEM_PROMPT = """\
 Eres el redactor de planes de remediación de Zonguarn, un monitor de seguridad \
@@ -186,6 +196,23 @@ def _neutralize_html(markdown: str) -> str:
     return "\n".join(lines)
 
 
+def _strip_outer_fence(markdown: str) -> str:
+    """Quita el bloque ```markdown ... ``` si envuelve toda la respuesta."""
+    text = markdown.strip()
+    lines = text.splitlines()
+    if len(lines) < 2:
+        return text
+    opening = _OUTER_FENCE.match(lines[0].strip())
+    if not opening or lines[-1].strip() != opening.group(1):
+        return text
+    inner = lines[1:-1]
+    # Sin lenguaje declarado, un fence interior indica que la respuesta empieza
+    # y termina con dos bloques de código distintos: no se toca.
+    if not opening.group(2) and any(line.lstrip().startswith(opening.group(1)) for line in inner):
+        return text
+    return "\n".join(inner).strip()
+
+
 def enforce_whitelist(markdown: str, findings: list[dict[str, Any]]) -> str:
     """Conserva el título, el resumen y las secciones de códigos enviados.
 
@@ -196,14 +223,23 @@ def enforce_whitelist(markdown: str, findings: list[dict[str, Any]]) -> str:
     kept: list[str] = []
     covered: set[str] = set()
     keep_section = True
-    for line in markdown.strip().splitlines():
-        if line.startswith("## "):
-            match = _CODE_HEADING.match(line)
-            if _SUMMARY_HEADING.match(line):
+    for line in _strip_outer_fence(markdown).splitlines():
+        match = _CODE_HEADING.match(line)
+        code = match.group(1) if match else ""
+        is_h2 = re.match(r"^##[ \t]", line) is not None
+        # `###` también encabeza las subsecciones del formato (`### Pasos
+        # técnicos`): solo abre sección si nombra un código de hallazgo.
+        is_h3_code = (
+            line.startswith("###")
+            and bool(code)
+            and (code in allowed or "_" in code)
+        )
+        if is_h2 or is_h3_code:
+            if is_h2 and _SUMMARY_HEADING.match(line):
                 keep_section = True
-            elif match and match.group(1) in allowed and match.group(1) not in covered:
+            elif code in allowed and code not in covered:
                 keep_section = True
-                covered.add(match.group(1))
+                covered.add(code)
             else:
                 keep_section = False
                 logger.warning("Sección descartada de la remediación: %s", line[:120])
@@ -211,6 +247,10 @@ def enforce_whitelist(markdown: str, findings: list[dict[str, Any]]) -> str:
             kept.append(line)
 
     if not covered:
+        logger.warning(
+            "Remediación sin secciones válidas. Inicio de la respuesta: %r",
+            markdown[:_LOG_PREVIEW_CHARS],
+        )
         raise RemediationUnavailable("La respuesta no contiene secciones de hallazgos válidas.")
     for item in findings:
         if item["code"] not in covered:
@@ -261,7 +301,9 @@ def generate_remediation(
         contents=build_user_prompt(domain, findings),
         config=types.GenerateContentConfig(
             system_instruction=SYSTEM_PROMPT,
-            temperature=0.2,
+            # Razonamiento bajo para acotar latencia y evitar timeouts. La
+            # temperatura queda en el valor por defecto del modelo.
+            thinking_config=types.ThinkingConfig(thinking_level="LOW"),
             max_output_tokens=8192,
         ),
     )

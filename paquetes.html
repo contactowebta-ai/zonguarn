@@ -10,7 +10,7 @@
 <link rel="icon" type="image/svg+xml" href="logo-zonguarn.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800;900&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
 
 <script src="https://cdn.tailwindcss.com"></script>
 <script>
@@ -35,66 +35,259 @@
     },
   };
 </script>
+<style>
+  :root {
+    --soc-bg: #f8fafc;
+    --soc-card: #ffffff;
+    --soc-line: #e2e8f0;
+    --soc-line-soft: #eef2f6;
+    --soc-ink: #0f172a;
+    --soc-text: #334155;
+    --soc-muted: #64748b;
+    --soc-signal: #ff2d2d;
+    --soc-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    --soc-topbar: 56px;
+  }
+
+  html { -webkit-text-size-adjust: 100%; }
+  html body {
+    -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility;
+    background: var(--soc-bg); color: var(--soc-ink);
+    font-family: Inter, ui-sans-serif, system-ui, -apple-system, sans-serif;
+  }
+  [hidden] { display: none !important; }
+  .soc-mono { font-family: var(--soc-mono); }
+  .soc-shell { width: 100%; max-width: 76rem; margin: 0 auto; padding: 0 24px; }
+  @media (max-width: 640px) { .soc-shell { padding: 0 14px; } }
+
+  .soc-topbar {
+    position: sticky; top: 0; z-index: 50;
+    background: var(--soc-card); border-bottom: 1px solid var(--soc-line);
+  }
+  .soc-topbar-inner { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: var(--soc-topbar); }
+  .soc-brand {
+    display: inline-flex; align-items: center; gap: 10px; border-radius: 6px;
+    font-size: 15px; font-weight: 700; letter-spacing: -0.02em; color: var(--soc-ink); outline: none;
+  }
+  .soc-brand img { width: 24px; height: 24px; flex: none; }
+  .soc-brand:focus-visible, .soc-link:focus-visible { box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--soc-ink); }
+  .soc-link { border-radius: 4px; font-size: 13px; font-weight: 500; color: #475569; outline: none; transition: color .15s; }
+  .soc-link:hover { color: var(--soc-ink); }
+
+  .soc-card { background: var(--soc-card); border: 1px solid var(--soc-line); border-radius: 8px; }
+  .soc-card-head {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 12px 16px; border-bottom: 1px solid var(--soc-line);
+  }
+  .soc-card-title { font-size: 14px; font-weight: 600; color: var(--soc-ink); }
+  .soc-eyebrow { font-family: var(--soc-mono); font-size: 10px; font-weight: 500; letter-spacing: .12em; text-transform: uppercase; color: var(--soc-muted); }
+  .soc-tag {
+    display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px;
+    border: 1px solid var(--soc-line); border-radius: 4px; background: #fff;
+    font-family: var(--soc-mono); font-size: 10px; letter-spacing: .1em; text-transform: uppercase; color: var(--soc-ink);
+  }
+  .soc-dot { width: 7px; height: 7px; border-radius: 2px; flex: none; background: var(--soc-ink); }
+
+  .soc-btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    height: 36px; padding: 0 14px; border-radius: 6px; border: 1px solid transparent;
+    font-size: 13px; font-weight: 600; line-height: 1.3; white-space: nowrap; outline: none; cursor: pointer;
+    transition: background-color .15s, border-color .15s, color .15s;
+  }
+  .soc-btn:focus-visible { box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--soc-ink); }
+  .soc-btn:disabled { cursor: not-allowed; }
+  .soc-btn.opacity-60 { opacity: .6; }
+  .soc-btn-sm { height: 32px; padding: 0 12px; font-size: 12.5px; }
+  .soc-btn-lg { height: 44px; padding: 0 20px; font-size: 14px; }
+  .soc-btn-primary { background: var(--soc-signal); color: #fff; }
+  .soc-btn-primary:hover:not(:disabled) { background: #e52424; }
+  .soc-btn-dark { background: var(--soc-ink); color: #fff; }
+  .soc-btn-dark:hover:not(:disabled) { background: #1e293b; }
+  .soc-btn-ghost { background: #fff; border-color: var(--soc-line); color: var(--soc-text); }
+  .soc-btn-ghost:hover:not(:disabled) { border-color: var(--soc-ink); color: var(--soc-ink); }
+
+  .soc-input {
+    width: 100%; height: 42px; padding: 0 12px;
+    border: 1px solid #cbd5e1; border-radius: 6px; background: #fff;
+    font-size: 14px; color: var(--soc-ink); outline: none;
+  }
+  .soc-input::placeholder { color: #94a3b8; }
+  .soc-input:focus { border-color: var(--soc-ink); box-shadow: 0 0 0 1px var(--soc-ink); }
+
+  .soc-pill {
+    display: inline-flex; align-items: center; justify-content: center; flex: none;
+    width: 76px; height: 20px; padding: 0; border-radius: 4px; border: 1px solid var(--soc-line);
+    background: var(--soc-bg); color: #475569;
+    font-family: var(--soc-mono); font-size: 10px; font-weight: 500; letter-spacing: .06em; line-height: 1; text-transform: uppercase;
+  }
+  .soc-pill.is-critical { background: var(--soc-signal); border-color: var(--soc-signal); color: #fff; }
+  .soc-pill.is-high { background: #fff7ed; border-color: #fed7aa; color: #c2410c; }
+  .soc-pill.is-medium { background: #fffbeb; border-color: #fde68a; color: #b45309; }
+
+  .soc-plans-page { padding-top: 36px; padding-bottom: 56px; }
+  .soc-plans-page h1 { margin-top: 8px; font-size: clamp(1.8rem, 3.4vw, 2.4rem); font-weight: 800; line-height: 1.1; letter-spacing: -0.035em; }
+  .soc-plans-lead { margin-top: 10px; max-width: 40rem; font-size: 14.5px; line-height: 1.6; color: #475569; }
+
+  .soc-plans { display: grid; gap: 24px; margin-top: 28px; }
+  .soc-group { display: flex; flex-direction: column; min-width: 0; }
+  .soc-group-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+  .soc-group-head::after { content: ""; flex: 1; height: 1px; background: var(--soc-line); }
+  .soc-group-head .soc-tag.is-recurring { background: var(--soc-ink); border-color: var(--soc-ink); color: #fff; }
+  .soc-group-cards { display: grid; gap: 16px; flex: 1; }
+  @media (min-width: 720px) { .soc-group-cards.is-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (min-width: 1024px) { .soc-plans { grid-template-columns: minmax(0, 1fr) minmax(0, 2.06fr); gap: 28px; } }
+
+  .soc-plan { display: flex; flex-direction: column; overflow: hidden; min-width: 0; }
+  .soc-plan.is-once { border-style: dashed; border-color: #cbd5e1; }
+  .soc-plan.is-featured { border: 2px solid var(--soc-ink); box-shadow: 0 18px 40px -24px rgba(15, 23, 42, .45); }
+  .soc-plan-bar {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 38px;
+    padding: 8px 20px; border-bottom: 1px solid var(--soc-line); background: var(--soc-bg);
+  }
+  .soc-plan.is-featured .soc-plan-bar { background: var(--soc-ink); border-bottom-color: var(--soc-ink); }
+  .soc-plan.is-featured .soc-plan-bar .soc-eyebrow { color: #cbd5e1; }
+  .soc-reco { padding: 3px 7px; border-radius: 4px; background: var(--soc-signal); color: #fff; font-family: var(--soc-mono); font-size: 10px; font-weight: 500; letter-spacing: .1em; text-transform: uppercase; }
+  .soc-plan-body { display: flex; flex-direction: column; flex: 1; padding: 20px; }
+  .soc-plan h2 { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; }
+  .soc-plan-desc { margin-top: 6px; font-size: 13.5px; line-height: 1.55; color: #475569; }
+  @media (min-width: 1024px) { .soc-plan-desc { min-height: 42px; } }
+
+  .soc-price-row { display: flex; align-items: baseline; gap: 6px; margin-top: 18px; }
+  .soc-price { font-family: var(--soc-mono); font-size: 40px; font-weight: 500; line-height: 1; letter-spacing: -0.04em; color: var(--soc-ink); font-variant-numeric: tabular-nums; }
+  .soc-period { font-family: var(--soc-mono); font-size: 13px; color: var(--soc-muted); }
+  .soc-billing { display: flex; align-items: center; gap: 8px; margin-top: 14px; padding: 8px 10px; border: 1px solid var(--soc-line); border-radius: 6px; background: var(--soc-bg); font-size: 12.5px; line-height: 1.4; color: var(--soc-text); }
+  .soc-billing svg { width: 15px; height: 15px; flex: none; color: var(--soc-ink); }
+  .soc-billing strong { font-weight: 600; color: var(--soc-ink); }
+
+  .soc-plan ul { flex: 1; margin: 18px 0 22px; padding-top: 16px; border-top: 1px solid var(--soc-line); display: flex; flex-direction: column; gap: 10px; }
+  .soc-plan li { position: relative; padding-left: 24px; font-size: 13.5px; line-height: 1.45; color: var(--soc-text); }
+  .soc-plan li::before { content: ""; position: absolute; left: 4px; top: 3px; width: 6px; height: 10px; border: solid var(--soc-ink); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+  .soc-plan.is-featured li::before { border-color: var(--soc-signal); }
+  .soc-plan li .soc-mono { font-size: 12.5px; font-weight: 500; color: var(--soc-ink); }
+  .soc-plan .soc-btn { width: 100%; }
+  .soc-plan .soc-btn-ghost { border-color: var(--soc-ink); color: var(--soc-ink); }
+  .soc-plan .soc-btn-ghost:hover:not(:disabled) { background: var(--soc-ink); color: #fff; }
+
+  #checkout-note { margin-top: 20px; padding: 10px 14px; border: 1px solid var(--soc-line); border-left: 3px solid var(--soc-ink); border-radius: 6px; background: #fff; font-family: var(--soc-mono); font-size: 12px; color: var(--soc-ink); }
+  #checkout-note:empty { display: none; }
+  .soc-secure { margin-top: 24px; text-align: center; }
+</style>
 </head>
 
-<body class="min-h-dvh bg-paper font-sans text-ink antialiased">
+<body class="min-h-dvh bg-slate-50 font-sans text-slate-900 antialiased">
 
-<header class="sticky top-0 z-50 border-b border-line/70 bg-paper/80 backdrop-blur-xl">
-  <div class="mx-auto flex h-[72px] max-w-shell items-center justify-between px-6 lg:px-10">
-    <a href="index.html" class="flex items-center gap-2.5 outline-none focus-visible:ring-4 focus-visible:ring-ink/10">
-      <img src="logo-zonguarn.svg" alt="" width="32" height="32" class="h-8 w-8">
-      <span class="hidden text-[16px] font-bold tracking-[-0.025em] sm:inline">Zonguarn</span>
+<header class="soc-topbar">
+  <div class="soc-shell soc-topbar-inner">
+    <a href="index.html" class="soc-brand">
+      <img src="logo-zonguarn.svg" alt="" width="24" height="24">
+      <span>Zonguarn</span>
     </a>
-    <a href="dashboard.html" class="text-[14px] font-medium text-muted outline-none transition hover:text-ink">Ir al panel</a>
+    <a href="dashboard.html" class="soc-btn soc-btn-sm soc-btn-ghost">Ir al panel</a>
   </div>
 </header>
 
-<main class="mx-auto max-w-shell px-6 py-16 lg:px-10 lg:py-24">
-  <p class="font-mono text-[10px] uppercase tracking-[0.18em] text-faint">Checkout</p>
-  <h1 class="mt-4 max-w-3xl text-balance text-[2.5rem] font-extrabold tracking-[-0.045em] sm:text-[3.25rem]">
-    Elige tu paquete
-  </h1>
-  <p class="mt-4 max-w-xl text-[16px] leading-relaxed text-muted">
-    El pago lo procesa Stripe. Necesita una sesión iniciada. Tras completar,
-    el webhook marca su suscripción en Firestore.
+<main class="soc-shell soc-plans-page">
+  <p class="soc-eyebrow">Checkout</p>
+  <h1>Elige tu paquete</h1>
+  <p class="soc-plans-lead">
+    Desbloquea un análisis puntual con un pago único o activa el monitoreo continuo
+    con una suscripción mensual. El pago lo procesa Stripe.
   </p>
 
-  <div class="mt-14 grid gap-5 lg:grid-cols-3">
-    <article class="flex flex-col rounded-3xl bg-canvas p-8">
-      <p class="font-mono text-[10px] uppercase tracking-[0.16em] text-faint">Express</p>
-      <h2 class="mt-3 text-[24px] font-bold tracking-[-0.03em]">Starter</h2>
-      <p class="mt-6 text-[40px] font-extrabold tracking-[-0.05em]">$19</p>
-      <p class="mt-2 font-mono text-[10px] uppercase tracking-[0.14em] text-faint">Pago único</p>
-      <button type="button" data-plan="starter" disabled
-        class="mt-10 rounded-2xl border border-ink bg-paper px-5 py-4 text-[15px] font-semibold outline-none transition hover:bg-ink hover:text-paper focus-visible:ring-4 focus-visible:ring-ink/15 opacity-60 disabled:cursor-not-allowed">
-        Pagar Starter
-      </button>
-    </article>
+  <div class="soc-plans">
+    <section class="soc-group" aria-label="Pago único">
+      <div class="soc-group-head"><span class="soc-tag">Pago único</span></div>
+      <div class="soc-group-cards">
+        <article class="soc-card soc-plan is-once">
+          <div class="soc-plan-bar"><p class="soc-eyebrow">Express</p></div>
+          <div class="soc-plan-body">
+            <h2>Starter</h2>
+            <p class="soc-plan-desc">Para una auditoría rápida y puntual de tu dominio.</p>
+            <div class="soc-price-row">
+              <p class="soc-price">$19</p>
+              <span class="soc-period">USD</span>
+            </div>
+            <p class="soc-billing">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg>
+              <span><strong>Pago único.</strong> Sin cargos recurrentes.</span>
+            </p>
+            <ul>
+              <li><span class="soc-mono">1</span> dominio con análisis inicial</li>
+              <li>Matriz completa de hallazgos</li>
+              <li>Plan de remediación con IA</li>
+              <li>Reporte ejecutivo en PDF</li>
+            </ul>
+            <button type="button" data-plan="starter" disabled
+              class="soc-btn soc-btn-lg soc-btn-ghost opacity-60 disabled:cursor-not-allowed">
+              Pagar Starter
+            </button>
+          </div>
+        </article>
+      </div>
+    </section>
 
-    <article class="flex flex-col rounded-3xl bg-paper p-8 ring-2 ring-signal">
-      <p class="font-mono text-[10px] uppercase tracking-[0.16em] text-faint">Pro</p>
-      <h2 class="mt-3 text-[24px] font-bold tracking-[-0.03em]">Business</h2>
-      <p class="mt-6 text-[40px] font-extrabold tracking-[-0.05em]">$89</p>
-      <p class="mt-2 font-mono text-[10px] uppercase tracking-[0.14em] text-faint">USD / mes</p>
-      <button type="button" data-plan="business" disabled
-        class="mt-10 rounded-2xl bg-signal px-5 py-4 text-[15px] font-semibold text-white shadow-[0_8px_24px_-10px_rgba(255,45,45,0.65)] outline-none transition hover:bg-signal/90 focus-visible:ring-4 focus-visible:ring-signal/25 opacity-60 disabled:cursor-not-allowed">
-        Suscribirme
-      </button>
-    </article>
+    <section class="soc-group" aria-label="Suscripción mensual">
+      <div class="soc-group-head"><span class="soc-tag is-recurring">Suscripción mensual</span></div>
+      <div class="soc-group-cards is-pair">
+        <article class="soc-card soc-plan is-featured">
+          <div class="soc-plan-bar">
+            <p class="soc-eyebrow">Pro</p>
+            <span class="soc-reco">Recomendado</span>
+          </div>
+          <div class="soc-plan-body">
+            <h2>Business</h2>
+            <p class="soc-plan-desc">Para PyMEs que necesitan vigilar su perímetro de forma continua.</p>
+            <div class="soc-price-row">
+              <p class="soc-price">$89</p>
+              <span class="soc-period">USD/mes</span>
+            </div>
+            <p class="soc-billing">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.3 4.9L20 16"/><path d="M20 20v-4h-4"/></svg>
+              <span><strong>Suscripción.</strong> Se renueva cada mes.</span>
+            </p>
+            <ul>
+              <li>Todo lo de Starter</li>
+              <li>Monitoreo semanal automático de <span class="soc-mono">1</span> dominio</li>
+              <li>Re-escaneo bajo demanda</li>
+              <li>Alertas por correo ante regresiones</li>
+            </ul>
+            <button type="button" data-plan="business" disabled
+              class="soc-btn soc-btn-lg soc-btn-primary opacity-60 disabled:cursor-not-allowed">
+              Suscribirme
+            </button>
+          </div>
+        </article>
 
-    <article class="flex flex-col rounded-3xl bg-canvas p-8">
-      <p class="font-mono text-[10px] uppercase tracking-[0.16em] text-faint">Canal MSP</p>
-      <h2 class="mt-3 text-[24px] font-bold tracking-[-0.03em]">Agencia</h2>
-      <p class="mt-6 text-[40px] font-extrabold tracking-[-0.05em]">$259</p>
-      <p class="mt-2 font-mono text-[10px] uppercase tracking-[0.14em] text-faint">USD / mes</p>
-      <button type="button" data-plan="agencia" disabled
-        class="mt-10 rounded-2xl border border-ink bg-paper px-5 py-4 text-[15px] font-semibold outline-none transition hover:bg-ink hover:text-paper focus-visible:ring-4 focus-visible:ring-ink/15 opacity-60 disabled:cursor-not-allowed">
-        Suscribirme
-      </button>
-    </article>
+        <article class="soc-card soc-plan">
+          <div class="soc-plan-bar"><p class="soc-eyebrow">Canal MSP</p></div>
+          <div class="soc-plan-body">
+            <h2>Agencia</h2>
+            <p class="soc-plan-desc">Para agencias y equipos de TI que gestionan varios clientes.</p>
+            <div class="soc-price-row">
+              <p class="soc-price">$259</p>
+              <span class="soc-period">USD/mes</span>
+            </div>
+            <p class="soc-billing">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.3 4.9L20 16"/><path d="M20 20v-4h-4"/></svg>
+              <span><strong>Suscripción.</strong> Se renueva cada mes.</span>
+            </p>
+            <ul>
+              <li>Todo lo de Business</li>
+              <li>Hasta <span class="soc-mono">25</span> dominios en monitoreo</li>
+              <li>Acceso a API e integraciones</li>
+            </ul>
+            <button type="button" data-plan="agencia" disabled
+              class="soc-btn soc-btn-lg soc-btn-dark opacity-60 disabled:cursor-not-allowed">
+              Suscribirme
+            </button>
+          </div>
+        </article>
+      </div>
+    </section>
   </div>
 
-  <p id="checkout-note" role="status" class="mt-10 text-center font-mono text-[11px] uppercase tracking-[0.14em] text-faint"></p>
+  <p id="checkout-note" role="status"></p>
+  <p class="soc-eyebrow soc-secure">Pago seguro procesado por Stripe</p>
 </main>
 
 <script type="module">

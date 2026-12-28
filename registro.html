@@ -5,12 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Zonguarn — Crear cuenta</title>
 <meta name="description" content="Cree su cuenta en Zonguarn y comience a monitorear la superficie expuesta de su empresa.">
-<meta name="theme-color" content="#f5f5f6">
+<meta name="theme-color" content="#ffffff">
 
 <link rel="icon" type="image/svg+xml" href="logo-zonguarn.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800;900&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
 
 <!-- CDN de desarrollo. Para produccion, compilar Tailwind en el build. -->
 <script src="https://cdn.tailwindcss.com"></script>
@@ -35,43 +35,141 @@
     },
   };
 </script>
-
 <style>
-  html { -webkit-text-size-adjust: 100%; }
-  body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
-
-  .grid-bg { position: fixed; inset: 0; z-index: -10; overflow: hidden; pointer-events: none; }
-
-  .grid-bg::before {
-    content: '';
-    position: absolute;
-    inset: -80px;
-    background-image:
-      linear-gradient(to right,  rgba(9,9,11,.028) 1px, transparent 1px),
-      linear-gradient(to bottom, rgba(9,9,11,.028) 1px, transparent 1px);
-    background-size: 80px 80px;
-    animation: grid-drift 32s linear infinite;
-    -webkit-mask-image: radial-gradient(80% 70% at 50% 50%, #000 18%, transparent 72%);
-            mask-image: radial-gradient(80% 70% at 50% 50%, #000 18%, transparent 72%);
+  :root {
+    --soc-bg: #f8fafc;
+    --soc-card: #ffffff;
+    --soc-line: #e2e8f0;
+    --soc-line-soft: #eef2f6;
+    --soc-ink: #0f172a;
+    --soc-text: #334155;
+    --soc-muted: #64748b;
+    --soc-signal: #ff2d2d;
+    --soc-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    --soc-topbar: 56px;
   }
 
-  @keyframes grid-drift { to { transform: translateY(80px); } }
+  html { -webkit-text-size-adjust: 100%; }
+  html body {
+    -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility;
+    background: var(--soc-bg); color: var(--soc-ink);
+    font-family: Inter, ui-sans-serif, system-ui, -apple-system, sans-serif;
+  }
+  [hidden] { display: none !important; }
+  .soc-mono { font-family: var(--soc-mono); }
+  .soc-shell { width: 100%; max-width: 76rem; margin: 0 auto; padding: 0 24px; }
+  @media (max-width: 640px) { .soc-shell { padding: 0 14px; } }
+
+  .soc-topbar {
+    position: sticky; top: 0; z-index: 50;
+    background: var(--soc-card); border-bottom: 1px solid var(--soc-line);
+  }
+  .soc-topbar-inner { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: var(--soc-topbar); }
+  .soc-brand {
+    display: inline-flex; align-items: center; gap: 10px; border-radius: 6px;
+    font-size: 15px; font-weight: 700; letter-spacing: -0.02em; color: var(--soc-ink); outline: none;
+  }
+  .soc-brand img { width: 24px; height: 24px; flex: none; }
+  .soc-brand:focus-visible, .soc-link:focus-visible { box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--soc-ink); }
+  .soc-link { border-radius: 4px; font-size: 13px; font-weight: 500; color: #475569; outline: none; transition: color .15s; }
+  .soc-link:hover { color: var(--soc-ink); }
+
+  .soc-card { background: var(--soc-card); border: 1px solid var(--soc-line); border-radius: 8px; }
+  .soc-card-head {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 12px 16px; border-bottom: 1px solid var(--soc-line);
+  }
+  .soc-card-title { font-size: 14px; font-weight: 600; color: var(--soc-ink); }
+  .soc-eyebrow { font-family: var(--soc-mono); font-size: 10px; font-weight: 500; letter-spacing: .12em; text-transform: uppercase; color: var(--soc-muted); }
+  .soc-tag {
+    display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px;
+    border: 1px solid var(--soc-line); border-radius: 4px; background: #fff;
+    font-family: var(--soc-mono); font-size: 10px; letter-spacing: .1em; text-transform: uppercase; color: var(--soc-ink);
+  }
+  .soc-dot { width: 7px; height: 7px; border-radius: 2px; flex: none; background: var(--soc-ink); }
+
+  .soc-btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    height: 36px; padding: 0 14px; border-radius: 6px; border: 1px solid transparent;
+    font-size: 13px; font-weight: 600; line-height: 1.3; white-space: nowrap; outline: none; cursor: pointer;
+    transition: background-color .15s, border-color .15s, color .15s;
+  }
+  .soc-btn:focus-visible { box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--soc-ink); }
+  .soc-btn:disabled { cursor: not-allowed; }
+  .soc-btn.opacity-60 { opacity: .6; }
+  .soc-btn-sm { height: 32px; padding: 0 12px; font-size: 12.5px; }
+  .soc-btn-lg { height: 44px; padding: 0 20px; font-size: 14px; }
+  .soc-btn-primary { background: var(--soc-signal); color: #fff; }
+  .soc-btn-primary:hover:not(:disabled) { background: #e52424; }
+  .soc-btn-dark { background: var(--soc-ink); color: #fff; }
+  .soc-btn-dark:hover:not(:disabled) { background: #1e293b; }
+  .soc-btn-ghost { background: #fff; border-color: var(--soc-line); color: var(--soc-text); }
+  .soc-btn-ghost:hover:not(:disabled) { border-color: var(--soc-ink); color: var(--soc-ink); }
+
+  .soc-input {
+    width: 100%; height: 42px; padding: 0 12px;
+    border: 1px solid #cbd5e1; border-radius: 6px; background: #fff;
+    font-size: 14px; color: var(--soc-ink); outline: none;
+  }
+  .soc-input::placeholder { color: #94a3b8; }
+  .soc-input:focus { border-color: var(--soc-ink); box-shadow: 0 0 0 1px var(--soc-ink); }
+
+  .soc-pill {
+    display: inline-flex; align-items: center; justify-content: center; flex: none;
+    width: 76px; height: 20px; padding: 0; border-radius: 4px; border: 1px solid var(--soc-line);
+    background: var(--soc-bg); color: #475569;
+    font-family: var(--soc-mono); font-size: 10px; font-weight: 500; letter-spacing: .06em; line-height: 1; text-transform: uppercase;
+  }
+  .soc-pill.is-critical { background: var(--soc-signal); border-color: var(--soc-signal); color: #fff; }
+  .soc-pill.is-high { background: #fff7ed; border-color: #fed7aa; color: #c2410c; }
+  .soc-pill.is-medium { background: #fffbeb; border-color: #fde68a; color: #b45309; }
 
   @keyframes fade-up {
-    from { opacity: 0; transform: translateY(16px); }
+    from { opacity: 0; transform: translateY(10px); }
     to   { opacity: 1; transform: none; }
   }
-
   [data-anim] { opacity: 0; }
-  [data-anim].is-in {
-    animation: fade-up .7s cubic-bezier(.16, 1, .3, 1) forwards;
-  }
-
+  [data-anim].is-in { animation: fade-up .45s cubic-bezier(.16, 1, .3, 1) forwards; }
   @media (prefers-reduced-motion: reduce) {
-    .grid-bg::before { animation: none !important; }
     [data-anim] { opacity: 1 !important; }
     [data-anim].is-in { animation: none !important; }
   }
+
+  .soc-auth { display: flex; align-items: center; justify-content: center; min-height: 100dvh; padding: 32px 14px; }
+  .soc-auth-wrap { width: 100%; max-width: 400px; }
+  .soc-auth-brand { display: flex; justify-content: center; margin-bottom: 20px; }
+  .soc-auth-brand .soc-brand { font-size: 18px; }
+  .soc-auth-brand .soc-brand img { width: 32px; height: 32px; }
+  .soc-auth-card { border-color: #cbd5e1; border-top: 3px solid var(--soc-ink); box-shadow: 0 1px 2px rgba(15, 23, 42, .06), 0 16px 40px -28px rgba(15, 23, 42, .3); overflow: hidden; }
+  .soc-auth-body { padding: 24px; }
+  @media (min-width: 480px) { .soc-auth-body { padding: 28px; } }
+  .soc-auth h1 { margin-top: 6px; font-size: 22px; font-weight: 700; line-height: 1.2; letter-spacing: -0.025em; }
+  .soc-auth-sub { margin-top: 6px; font-size: 13.5px; line-height: 1.55; color: #475569; }
+
+  #google-btn { width: 100%; height: 42px; margin-top: 20px; gap: 10px; border-color: #cbd5e1; background: #fff; color: var(--soc-ink); font-size: 14px; font-weight: 500; }
+  #google-btn:hover:not(:disabled) { background: var(--soc-bg); border-color: var(--soc-ink); }
+  #google-btn svg { width: 18px; height: 18px; flex: none; }
+
+  .soc-divider { display: flex; align-items: center; gap: 10px; margin: 20px 0; }
+  .soc-divider::before, .soc-divider::after { content: ""; flex: 1; height: 1px; background: var(--soc-line); }
+
+  .soc-field + .soc-field { margin-top: 14px; }
+  .soc-field label { display: block; margin-bottom: 6px; font-size: 13px; font-weight: 600; color: var(--soc-ink); }
+  #email { font-family: var(--soc-mono); font-size: 13.5px; }
+  @media (max-width: 640px) { .soc-input, #email { font-size: 16px; } }
+  .soc-reset { margin-top: 8px; text-align: right; }
+  #reset-password { font-size: 12.5px; font-weight: 500; color: #475569; border-radius: 4px; outline: none; }
+  #reset-password:hover { color: var(--soc-ink); text-decoration: underline; text-underline-offset: 3px; }
+  #reset-password:focus-visible { box-shadow: 0 0 0 2px var(--soc-ink); }
+  .soc-submit { width: 100%; margin-top: 20px; }
+
+  #auth-error, #auth-status { margin-top: 12px; padding: 10px 12px; border: 1px solid; border-left-width: 3px; border-radius: 6px; font-size: 13px; line-height: 1.5; }
+  #auth-error { border-color: #fecaca; border-left-color: var(--soc-signal); background: #fef2f2; color: #b91c1c; }
+  #auth-status { border-color: #a7f3d0; border-left-color: #059669; background: #ecfdf5; color: #065f46; }
+
+  .soc-auth-foot { padding: 14px 24px; border-top: 1px solid var(--soc-line); background: var(--soc-bg); text-align: center; font-size: 13px; color: #475569; }
+  .soc-auth-foot a { font-weight: 600; color: var(--soc-ink); text-decoration: underline; text-decoration-color: #cbd5e1; text-underline-offset: 3px; }
+  .soc-auth-foot a:hover { text-decoration-color: var(--soc-ink); }
 </style>
 
 <noscript>
@@ -81,89 +179,77 @@
 </noscript>
 </head>
 
-<body class="min-h-screen bg-canvas font-sans text-ink antialiased selection:bg-ink selection:text-paper">
+<body class="min-h-screen bg-slate-50 font-sans text-slate-900 antialiased selection:bg-slate-900 selection:text-white">
 
-<div class="grid-bg" aria-hidden="true"></div>
+<main class="soc-auth">
+  <div data-anim class="soc-auth-wrap">
+    <div class="soc-auth-brand">
+      <a href="index.html" class="soc-brand">
+        <img src="logo-zonguarn.svg" alt="" width="32" height="32">
+        <span>Zonguarn</span>
+      </a>
+    </div>
 
-<main class="flex min-h-screen items-center justify-center px-5 py-12">
+    <section class="soc-card soc-auth-card">
+      <div class="soc-auth-body">
+        <p class="soc-eyebrow">Nueva cuenta</p>
+        <h1>Crea tu cuenta</h1>
+        <p class="soc-auth-sub">Comienza a monitorear tu infraestructura hoy mismo.</p>
 
-  <section data-anim class="w-full max-w-[420px] rounded-3xl border border-line bg-paper px-7 py-10 shadow-[0_24px_48px_-32px_rgba(9,9,11,0.18)] sm:px-10 sm:py-12">
-
-    <a href="index.html" class="mx-auto flex w-fit outline-none focus-visible:ring-4 focus-visible:ring-ink/10">
-      <img src="logo-zonguarn.svg" alt="Zonguarn" width="40" height="40" class="h-10 w-10 max-h-10">
-    </a>
-
-    <h1 class="mt-8 text-center text-[1.75rem] font-extrabold tracking-[-0.04em] sm:text-[2rem]">
-      Crea tu cuenta
-    </h1>
-    <p class="mt-3 text-center text-[15px] leading-relaxed text-muted">
-      Comienza a monitorear tu infraestructura hoy mismo.
-    </p>
-
-    <button type="button" id="google-btn"
-      class="mt-8 flex w-full items-center justify-center gap-3 rounded-2xl border border-line bg-paper px-5 py-3.5 text-[14px] font-semibold tracking-[-0.01em] outline-none transition hover:bg-canvas focus-visible:ring-4 focus-visible:ring-ink/10 active:scale-[0.99] disabled:cursor-not-allowed">
-      <svg viewBox="0 0 24 24" class="h-5 w-5 shrink-0" aria-hidden="true">
+        <button type="button" id="google-btn" class="soc-btn soc-btn-ghost disabled:cursor-not-allowed">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
         <path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.4h6.5c-.3 1.5-1.1 2.7-2.4 3.6v3h3.9c2.3-2.1 3.5-5.2 3.5-8.7z"/>
         <path fill="#34A853" d="M12 24c3.2 0 5.9-1.1 7.9-2.9l-3.9-3c-1.1.7-2.5 1.2-4 1.2-3.1 0-5.7-2.1-6.6-4.9H1.4v3.1C3.4 21.4 7.4 24 12 24z"/>
         <path fill="#FBBC05" d="M5.4 14.4c-.2-.7-.4-1.4-.4-2.4s.1-1.7.4-2.4V6.5H1.4C.5 8.3 0 10.1 0 12s.5 3.7 1.4 5.5l4-3.1z"/>
         <path fill="#EA4335" d="M12 4.8c1.7 0 3.3.6 4.5 1.7l3.4-3.4C17.9 1.1 15.2 0 12 0 7.4 0 3.4 2.6 1.4 6.5l4 3.1C6.3 6.9 8.9 4.8 12 4.8z"/>
       </svg>
-      Continuar con Google
-    </button>
+          Continuar con Google
+        </button>
 
-    <div class="mt-6 mb-1 flex items-center gap-3" aria-hidden="true">
-      <span class="h-px flex-1 bg-line"></span>
-      <span class="font-mono text-[10px] uppercase tracking-[0.16em] text-faint">o con correo</span>
-      <span class="h-px flex-1 bg-line"></span>
-    </div>
+        <div class="soc-divider" aria-hidden="true"><span class="soc-eyebrow">o con correo</span></div>
 
-    <form id="registro-form" class="mt-6" method="post" action="#" novalidate>
+        <form id="registro-form" method="post" action="#" novalidate>
+        <div class="soc-field">
+          <label for="name">Nombre completo</label>
+          <input
+            id="name" name="name" type="text" autocomplete="name" required
+            placeholder="Su nombre"
+            class="soc-input">
+        </div>
+        <div class="soc-field">
+          <label for="company">Nombre de la empresa</label>
+          <input
+            id="company" name="company" type="text" autocomplete="organization" required
+            placeholder="Nombre de su empresa"
+            class="soc-input">
+        </div>
+        <div class="soc-field">
+          <label for="email">Correo electrónico</label>
+          <input
+            id="email" name="email" type="email" inputmode="email" autocomplete="email" required
+            placeholder="correo@empresa.com"
+            class="soc-input">
+        </div>
+        <div class="soc-field">
+          <label for="password">Contraseña</label>
+          <input
+            id="password" name="password" type="password" autocomplete="new-password" required minlength="6"
+            placeholder="••••••••"
+            class="soc-input">
+        </div>
 
-      <div>
-        <label for="name" class="block text-[13px] font-medium tracking-[-0.01em]">Nombre completo</label>
-        <input
-          id="name" name="name" type="text" autocomplete="name" required
-          placeholder="Su nombre"
-          class="mt-2 h-12 w-full rounded-xl border border-line bg-paper px-4 text-[15px] tracking-[-0.01em] text-ink outline-none transition placeholder:text-faint focus:border-signal focus:ring-2 focus:ring-signal/20">
+          <button type="submit" id="registro-submit" class="soc-btn soc-btn-lg soc-btn-primary soc-submit disabled:cursor-not-allowed">
+            Crear cuenta
+          </button>
+          <p id="auth-error" role="alert" hidden></p>
+        </form>
       </div>
 
-      <div class="mt-5">
-        <label for="company" class="block text-[13px] font-medium tracking-[-0.01em]">Nombre de la empresa</label>
-        <input
-          id="company" name="company" type="text" autocomplete="organization" required
-          placeholder="Nombre de su empresa"
-          class="mt-2 h-12 w-full rounded-xl border border-line bg-paper px-4 text-[15px] tracking-[-0.01em] text-ink outline-none transition placeholder:text-faint focus:border-signal focus:ring-2 focus:ring-signal/20">
-      </div>
-
-      <div class="mt-5">
-        <label for="email" class="block text-[13px] font-medium tracking-[-0.01em]">Correo electrónico</label>
-        <input
-          id="email" name="email" type="email" inputmode="email" autocomplete="email" required
-          placeholder="correo@empresa.com"
-          class="mt-2 h-12 w-full rounded-xl border border-line bg-paper px-4 text-[15px] tracking-[-0.01em] text-ink outline-none transition placeholder:text-faint focus:border-signal focus:ring-2 focus:ring-signal/20">
-      </div>
-
-      <div class="mt-5">
-        <label for="password" class="block text-[13px] font-medium tracking-[-0.01em]">Contraseña</label>
-        <input
-          id="password" name="password" type="password" autocomplete="new-password" required minlength="6"
-          placeholder="••••••••"
-          class="mt-2 h-12 w-full rounded-xl border border-line bg-paper px-4 text-[15px] tracking-[-0.01em] text-ink outline-none transition placeholder:text-faint focus:border-signal focus:ring-2 focus:ring-signal/20">
-      </div>
-
-      <button type="submit" id="registro-submit"
-        class="mt-8 w-full rounded-2xl bg-signal px-5 py-4 text-[15px] font-semibold tracking-[-0.01em] text-white shadow-[0_8px_24px_-10px_rgba(255,45,45,0.65)] outline-none transition hover:bg-signal/90 focus-visible:ring-4 focus-visible:ring-signal/25 active:scale-[0.99] disabled:cursor-not-allowed">
-        Crear cuenta
-      </button>
-      <p id="auth-error" role="alert" hidden class="mt-4 rounded-xl border border-signal/20 bg-signal/5 px-4 py-3 text-[13px] leading-relaxed text-signal"></p>
-    </form>
-
-    <p class="mt-8 text-center text-[14px] text-muted">
-      ¿Ya tienes una cuenta?
-      <a href="login.html" class="font-medium text-ink outline-none underline decoration-line underline-offset-4 transition hover:decoration-ink">Inicia sesión</a>
-    </p>
-  </section>
-
+      <p class="soc-auth-foot">
+        ¿Ya tienes una cuenta? <a href="login.html" class="soc-link">Inicia sesión</a>
+      </p>
+    </section>
+  </div>
 </main>
 
 <script type="module">

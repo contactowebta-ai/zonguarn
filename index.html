@@ -10,7 +10,7 @@
 <link rel="icon" type="image/svg+xml" href="logo-zonguarn.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800;900&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
 
 <!-- CDN de desarrollo. Para produccion, compilar Tailwind en el build. -->
 <script src="https://cdn.tailwindcss.com"></script>
@@ -38,96 +38,344 @@
     },
   };
 </script>
-
 <style>
-  html { -webkit-text-size-adjust: 100%; scroll-behavior: smooth; }
-  body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
-
-  /* ── Cuadricula de fondo ──────────────────────────────────────────────
-     Da la lectura de "infraestructura" sin competir con el contenido. Se
-     mantiene mucho mas tenue que antes: en un diseno de mucho blanco, la
-     retícula tiene que insinuarse, no dibujarse. El desplazamiento es de
-     exactamente una celda, asi que el bucle es continuo. */
-  .grid-bg { position: fixed; inset: 0; z-index: -10; overflow: hidden; pointer-events: none; }
-
-  .grid-bg::before {
-    content: '';
-    position: absolute;
-    inset: -80px;
-    background-image:
-      linear-gradient(to right,  rgba(9,9,11,.028) 1px, transparent 1px),
-      linear-gradient(to bottom, rgba(9,9,11,.028) 1px, transparent 1px);
-    background-size: 80px 80px;
-    animation: grid-drift 32s linear infinite;
-    -webkit-mask-image: radial-gradient(120% 70% at 50% 0%, #000 12%, transparent 72%);
-            mask-image: radial-gradient(120% 70% at 50% 0%, #000 12%, transparent 72%);
+  :root {
+    --soc-bg: #f8fafc;
+    --soc-card: #ffffff;
+    --soc-line: #e2e8f0;
+    --soc-line-soft: #eef2f6;
+    --soc-ink: #0f172a;
+    --soc-text: #334155;
+    --soc-muted: #64748b;
+    --soc-signal: #ff2d2d;
+    --soc-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    --soc-topbar: 56px;
   }
 
-  @keyframes grid-drift { to { transform: translateY(80px); } }
+  html { -webkit-text-size-adjust: 100%; }
+  html body {
+    -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility;
+    background: var(--soc-bg); color: var(--soc-ink);
+    font-family: Inter, ui-sans-serif, system-ui, -apple-system, sans-serif;
+  }
+  [hidden] { display: none !important; }
+  .soc-mono { font-family: var(--soc-mono); }
+  .soc-shell { width: 100%; max-width: 76rem; margin: 0 auto; padding: 0 24px; }
+  @media (max-width: 640px) { .soc-shell { padding: 0 14px; } }
 
-  /* ── Entrada escalonada ─────────────────────────────────────────────── */
+  .soc-topbar {
+    position: sticky; top: 0; z-index: 50;
+    background: var(--soc-card); border-bottom: 1px solid var(--soc-line);
+  }
+  .soc-topbar-inner { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: var(--soc-topbar); }
+  .soc-brand {
+    display: inline-flex; align-items: center; gap: 10px; border-radius: 6px;
+    font-size: 15px; font-weight: 700; letter-spacing: -0.02em; color: var(--soc-ink); outline: none;
+  }
+  .soc-brand img { width: 24px; height: 24px; flex: none; }
+  .soc-brand:focus-visible, .soc-link:focus-visible { box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--soc-ink); }
+  .soc-link { border-radius: 4px; font-size: 13px; font-weight: 500; color: #475569; outline: none; transition: color .15s; }
+  .soc-link:hover { color: var(--soc-ink); }
+
+  .soc-card { background: var(--soc-card); border: 1px solid var(--soc-line); border-radius: 8px; }
+  .soc-card-head {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 12px 16px; border-bottom: 1px solid var(--soc-line);
+  }
+  .soc-card-title { font-size: 14px; font-weight: 600; color: var(--soc-ink); }
+  .soc-eyebrow { font-family: var(--soc-mono); font-size: 10px; font-weight: 500; letter-spacing: .12em; text-transform: uppercase; color: var(--soc-muted); }
+  .soc-tag {
+    display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px;
+    border: 1px solid var(--soc-line); border-radius: 4px; background: #fff;
+    font-family: var(--soc-mono); font-size: 10px; letter-spacing: .1em; text-transform: uppercase; color: var(--soc-ink);
+  }
+  .soc-dot { width: 7px; height: 7px; border-radius: 2px; flex: none; background: var(--soc-ink); }
+
+  .soc-btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    height: 36px; padding: 0 14px; border-radius: 6px; border: 1px solid transparent;
+    font-size: 13px; font-weight: 600; line-height: 1.3; white-space: nowrap; outline: none; cursor: pointer;
+    transition: background-color .15s, border-color .15s, color .15s;
+  }
+  .soc-btn:focus-visible { box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--soc-ink); }
+  .soc-btn:disabled { cursor: not-allowed; }
+  .soc-btn.opacity-60 { opacity: .6; }
+  .soc-btn-sm { height: 32px; padding: 0 12px; font-size: 12.5px; }
+  .soc-btn-lg { height: 44px; padding: 0 20px; font-size: 14px; }
+  .soc-btn-primary { background: var(--soc-signal); color: #fff; }
+  .soc-btn-primary:hover:not(:disabled) { background: #e52424; }
+  .soc-btn-dark { background: var(--soc-ink); color: #fff; }
+  .soc-btn-dark:hover:not(:disabled) { background: #1e293b; }
+  .soc-btn-ghost { background: #fff; border-color: var(--soc-line); color: var(--soc-text); }
+  .soc-btn-ghost:hover:not(:disabled) { border-color: var(--soc-ink); color: var(--soc-ink); }
+
+  .soc-input {
+    width: 100%; height: 42px; padding: 0 12px;
+    border: 1px solid #cbd5e1; border-radius: 6px; background: #fff;
+    font-size: 14px; color: var(--soc-ink); outline: none;
+  }
+  .soc-input::placeholder { color: #94a3b8; }
+  .soc-input:focus { border-color: var(--soc-ink); box-shadow: 0 0 0 1px var(--soc-ink); }
+
+  .soc-pill {
+    display: inline-flex; align-items: center; justify-content: center; flex: none;
+    width: 76px; height: 20px; padding: 0; border-radius: 4px; border: 1px solid var(--soc-line);
+    background: var(--soc-bg); color: #475569;
+    font-family: var(--soc-mono); font-size: 10px; font-weight: 500; letter-spacing: .06em; line-height: 1; text-transform: uppercase;
+  }
+  .soc-pill.is-critical { background: var(--soc-signal); border-color: var(--soc-signal); color: #fff; }
+  .soc-pill.is-high { background: #fff7ed; border-color: #fed7aa; color: #c2410c; }
+  .soc-pill.is-medium { background: #fffbeb; border-color: #fde68a; color: #b45309; }
+
+  html { scroll-behavior: smooth; }
+
+  /* ─── Entrada escalonada ─────────────────────────────────────────────── */
   @keyframes fade-up {
-    from { opacity: 0; transform: translateY(20px); }
+    from { opacity: 0; transform: translateY(10px); }
     to   { opacity: 1; transform: none; }
   }
-
   [data-anim] { opacity: 0; }
   [data-anim].is-in {
-    animation: fade-up .8s cubic-bezier(.16, 1, .3, 1) forwards;
+    animation: fade-up .5s cubic-bezier(.16, 1, .3, 1) forwards;
     animation-delay: var(--d, 0ms);
   }
-
   .ring { transition: stroke-dashoffset 1.5s cubic-bezier(.16, 1, .3, 1); }
   .bar  { transition: width .45s linear; }
 
-  /* ── Campo invalido ───────────────────────────────────────────────────
-     Se marca por atributo y con `outline` en vez de alternando utilidades de
-     `ring`: dos anchos de ring activos a la vez se resolverian por el orden
-     de la hoja de Tailwind, no por el orden en que se anaden las clases. El
-     selector de id gana en especificidad al `outline-none` de la utilidad. */
-  #domain[aria-invalid='true'] {
-    outline: 2px solid #ff2d2d;
-    outline-offset: 0;
-    background-color: #fff;
+  .soc-nav { display: none; align-items: center; gap: 4px; }
+  .soc-nav .soc-link { padding: 6px 10px; border-radius: 6px; }
+  .soc-nav .soc-link:hover { background: #f1f5f9; }
+  .soc-actions { display: flex; align-items: center; gap: 8px; }
+  @media (min-width: 768px) { .soc-nav { display: flex; } }
+  @media (max-width: 420px) {
+    .soc-topbar .soc-brand span { display: none; }
+    .soc-actions { gap: 6px; }
+    .soc-actions .soc-btn-sm { padding: 0 9px; }
   }
 
-  /* ── Acordeón de preguntas ───────────────────────────────────────────
-     `<details>` es el acordeon: funciona sin JS, con teclado y con lector
-     de pantalla. El marcador nativo se oculta para dibujar un mas/menos
-     alineado con el resto de la pagina. */
-  .faq-item summary { list-style: none; }
+  /* ─── Hero ───────────────────────────────────────────────────────────── */
+  #escaneo { scroll-margin-top: var(--soc-topbar); border-bottom: 1px solid var(--soc-line); }
+  .soc-hero { display: grid; gap: 32px; padding-top: 40px; padding-bottom: 48px; align-items: center; }
+  @media (min-width: 1024px) {
+    .soc-hero { grid-template-columns: minmax(0, 1.08fr) minmax(0, .92fr); gap: 48px; padding-top: 64px; padding-bottom: 72px; }
+  }
+  .soc-hero h1 {
+    margin-top: 18px; font-size: clamp(2.1rem, 4.6vw, 3.4rem); font-weight: 800;
+    line-height: 1.04; letter-spacing: -0.04em; text-wrap: balance;
+  }
+  .soc-lead { margin-top: 18px; max-width: 36rem; font-size: 15.5px; line-height: 1.65; color: #475569; text-wrap: pretty; }
+  .soc-lead span { font-weight: 600; color: var(--soc-ink); }
+
+  #scan-form { margin-top: 28px; overflow: hidden; box-shadow: 0 1px 2px rgba(15, 23, 42, .05), 0 12px 32px -20px rgba(15, 23, 42, .25); }
+  .soc-console-bar {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 8px 12px; background: var(--soc-ink); color: #e2e8f0;
+    font-family: var(--soc-mono); font-size: 10px; letter-spacing: .12em; text-transform: uppercase;
+  }
+  .soc-console-bar > span:first-child { display: inline-flex; align-items: center; gap: 8px; }
+  .soc-console-bar .soc-dot { background: var(--soc-signal); }
+  .soc-console-bar > span:last-child { color: #94a3b8; }
+  .soc-console-body { padding: 12px; }
+  .soc-scan-controls { display: flex; flex-direction: column; gap: 8px; }
+  @media (min-width: 560px) { .soc-scan-controls { flex-direction: row; } }
+  .soc-scan-field { position: relative; flex: 1; min-width: 0; }
+  .soc-scan-field > span {
+    position: absolute; left: 12px; top: 50%; transform: translateY(-50%); pointer-events: none;
+    font-family: var(--soc-mono); font-size: 14px; color: #94a3b8;
+  }
+  #domain { height: 44px; padding-left: 84px; font-family: var(--soc-mono); font-size: 14px; background: var(--soc-bg); }
+  #domain:focus { background: #fff; }
+  #domain[aria-invalid='true'] { outline: 2px solid var(--soc-signal); outline-offset: 0; background-color: #fff; }
+  #domain-error { margin-top: 8px; font-family: var(--soc-mono); font-size: 12px; color: #dc2626; }
+  #domain-error.hidden { display: none !important; }
+  .soc-console-foot {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px;
+    padding: 8px 12px; border-top: 1px solid var(--soc-line); background: var(--soc-bg);
+    font-family: var(--soc-mono); font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: var(--soc-muted);
+  }
+  @media (max-width: 640px) { #domain { font-size: 16px; } .soc-scan-field > span { font-size: 16px; } #domain { padding-left: 94px; } }
+
+  /* Ejemplo ilustrativo del hero */
+  .soc-sample { overflow: hidden; min-width: 0; }
+  .soc-sample-kpis { display: grid; grid-template-columns: 1.3fr repeat(3, minmax(0, 1fr)); border-bottom: 1px solid var(--soc-line); }
+  .soc-sample-kpis > div { padding: 12px; min-width: 0; }
+  .soc-sample-kpis > div + div { border-left: 1px solid var(--soc-line); }
+  .soc-sample-kpis b { display: block; margin-top: 6px; font-family: var(--soc-mono); font-size: 24px; font-weight: 500; line-height: 1; letter-spacing: -0.03em; }
+  .soc-sample-kpis .soc-eyebrow { font-size: 9px; letter-spacing: .08em; }
+  .soc-sample-row { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 4px 10px; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--soc-line-soft); }
+  .soc-sample-row code { font-family: var(--soc-mono); font-size: 11.5px; color: var(--soc-ink); overflow-wrap: anywhere; }
+  .soc-sample-row p { grid-column: 2; font-size: 12.5px; line-height: 1.4; color: var(--soc-text); }
+  .soc-sample-foot { padding: 9px 14px; background: var(--soc-bg); font-family: var(--soc-mono); font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: var(--soc-muted); }
+  .soc-token { font-family: var(--soc-mono); font-size: 11.5px; color: var(--soc-ink); background: #f1f5f9; border-radius: 3px; padding: 0 4px; }
+  @media (max-width: 480px) {
+    .soc-sample-kpis > div { padding: 10px 8px; }
+    .soc-sample-kpis b { font-size: 20px; }
+    .soc-sample-row p { grid-column: 1 / -1; }
+  }
+
+  /* ─── Secciones ──────────────────────────────────────────────────────── */
+  .soc-section { padding-top: 56px; }
+  #diferenciador, #faq { scroll-margin-top: 24px; }
+  .soc-h2 { margin-top: 10px; font-size: clamp(1.7rem, 3.2vw, 2.4rem); font-weight: 800; line-height: 1.1; letter-spacing: -0.035em; text-wrap: balance; }
+  .soc-copy { font-size: 15px; line-height: 1.7; color: #475569; text-wrap: pretty; }
+  .soc-copy em { font-style: normal; font-weight: 600; color: var(--soc-ink); }
+
+  .soc-standards { background: #fff; border-bottom: 1px solid var(--soc-line); padding: 28px 0; }
+  .soc-standards ul { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; margin-top: 16px; }
+  @media (min-width: 1024px) {
+    .soc-standards ul { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; }
+    .soc-standards li + li { border-left: 1px solid var(--soc-line); padding-left: 20px; }
+    .soc-standards li { padding-right: 20px; }
+  }
+  .soc-standards li p:first-child { font-size: 14px; line-height: 1.4; color: var(--soc-muted); }
+  .soc-standards li strong { font-weight: 700; color: var(--soc-ink); }
+  .soc-standards li .soc-eyebrow { margin-top: 6px; font-size: 9.5px; }
+
+  .soc-modules { display: grid; gap: 12px; margin-top: 16px; }
+  @media (min-width: 640px) { .soc-modules { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (min-width: 1024px) { .soc-modules { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+  .soc-module { padding: 16px; }
+  .soc-module-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .soc-module-top code { font-family: var(--soc-mono); font-size: 10.5px; color: var(--soc-muted); background: var(--soc-bg); border: 1px solid var(--soc-line); border-radius: 4px; padding: 1px 6px; }
+  .soc-index { display: inline-grid; place-items: center; width: 26px; height: 22px; border-radius: 4px; background: var(--soc-ink); color: #fff; font-family: var(--soc-mono); font-size: 10px; }
+  .soc-module h3 { margin-top: 14px; font-size: 15px; font-weight: 700; letter-spacing: -0.015em; }
+  .soc-module p { margin-top: 6px; font-size: 13px; line-height: 1.55; color: var(--soc-muted); }
+
+  .soc-split { display: grid; gap: 16px; margin-top: 10px; }
+  @media (min-width: 1024px) { .soc-split { grid-template-columns: 1.2fr 1fr; gap: 48px; align-items: end; } }
+  .soc-split .soc-h2 { margin-top: 0; }
+  .soc-features { display: grid; gap: 12px; margin-top: 28px; }
+  @media (min-width: 768px) { .soc-features { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .soc-feature { padding: 20px; }
+  .soc-feature h3 { margin-top: 14px; font-size: 17px; font-weight: 700; letter-spacing: -0.02em; }
+  .soc-feature .soc-copy { margin-top: 8px; font-size: 14px; }
+
+  .soc-faq { margin-top: 24px; overflow: hidden; }
+  .faq-item + .faq-item { border-top: 1px solid var(--soc-line); }
+  .faq-item summary { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 16px 18px; cursor: pointer; list-style: none; outline: none; font-size: 15px; font-weight: 600; line-height: 1.4; color: var(--soc-ink); }
+  .faq-item summary:hover { background: var(--soc-bg); }
+  .faq-item summary:focus-visible { box-shadow: inset 0 0 0 2px var(--soc-ink); }
   .faq-item summary::-webkit-details-marker { display: none; }
   .faq-item summary::marker { content: ''; }
+  .faq-item p { max-width: 46rem; padding: 0 18px 18px; font-size: 14px; line-height: 1.7; color: #475569; }
+  .faq-plus { position: relative; display: block; flex: none; width: 12px; height: 12px; color: var(--soc-muted); }
+  .faq-plus::before, .faq-plus::after { content: ''; position: absolute; inset: 50% 0 auto; height: 1.5px; background: currentColor; transform: translateY(-50%); }
+  .faq-plus::after { transform: translateY(-50%) rotate(90deg); transition: transform .2s ease; }
+  .faq-item[open] .faq-plus::after { transform: translateY(-50%) rotate(90deg) scaleX(0); }
 
-  .faq-plus {
-    position: relative;
-    display: block;
-    flex: none;
-    width: 14px;
-    height: 14px;
+  .soc-final { margin: 56px 0; padding: 28px 24px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 20px; background: var(--soc-ink); border-radius: 8px; color: #fff; }
+  .soc-final h2 { max-width: 34rem; font-size: clamp(1.4rem, 2.6vw, 1.9rem); font-weight: 700; line-height: 1.15; letter-spacing: -0.03em; }
+  .soc-final p { margin-top: 8px; font-size: 14px; color: #cbd5e1; }
+  .soc-final .soc-btn:focus-visible, .soc-lock .soc-btn:focus-visible { box-shadow: 0 0 0 2px var(--soc-ink), 0 0 0 4px #fff; }
+  @media (min-width: 768px) { .soc-final { padding: 36px 40px; } }
+
+  /* ─── Carga y error ──────────────────────────────────────────────────── */
+  .soc-state { display: flex; align-items: center; justify-content: center; min-height: calc(100dvh - var(--soc-topbar)); padding: 40px 14px; }
+  .soc-state > .soc-card { width: 100%; max-width: 30rem; overflow: hidden; }
+  .soc-state-body { padding: 20px; }
+  #loading-host { margin-top: 8px; font-family: var(--soc-mono); font-size: 20px; font-weight: 500; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+  .soc-track { height: 4px; margin-top: 18px; overflow: hidden; border-radius: 2px; background: var(--soc-line); }
+  #loading-bar { height: 100%; background: var(--soc-ink); }
+  #loading-step { margin-top: 10px; font-family: var(--soc-mono); font-size: 12px; color: var(--soc-muted); }
+  #loading-modules { border-top: 1px solid var(--soc-line); }
+  #loading-modules li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 20px; font-size: 13px; font-weight: 500; }
+  #loading-modules li + li { border-top: 1px solid var(--soc-line-soft); }
+  #loading-modules [data-state] { font-family: var(--soc-mono); font-size: 10px; letter-spacing: .1em; text-transform: uppercase; }
+  #loading-modules [data-state].text-faint { color: #94a3b8; }
+
+  .soc-error-code { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border: 1px solid #fecaca; border-radius: 4px; background: #fef2f2; font-family: var(--soc-mono); font-size: 10px; letter-spacing: .1em; text-transform: uppercase; color: #b91c1c; }
+  #error-title { margin-top: 14px; font-size: 24px; font-weight: 700; line-height: 1.2; letter-spacing: -0.03em; }
+  #error-detail { margin-top: 10px; font-size: 14px; line-height: 1.65; color: #475569; }
+  .soc-state-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+
+  /* ─── Resultados ─────────────────────────────────────────────────────── */
+  #view-results { padding-top: 20px; padding-bottom: 48px; }
+  #new-scan { margin-bottom: 14px; }
+  .soc-scorecard { display: grid; overflow: hidden; border-top: 3px solid var(--soc-ink); }
+  @media (min-width: 768px) { .soc-scorecard { grid-template-columns: 240px minmax(0, 1fr); } }
+  .soc-score-side { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 20px; border-bottom: 1px solid var(--soc-line); }
+  @media (min-width: 768px) { .soc-score-side { border-bottom: 0; border-right: 1px solid var(--soc-line); } }
+  .soc-gauge { position: relative; width: 168px; height: 168px; }
+  .soc-gauge svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+  .soc-gauge > div { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  #score-value { font-family: var(--soc-mono); font-size: 50px; font-weight: 500; line-height: 1; letter-spacing: -0.04em; }
+  #score-value.text-\[40px\] { font-size: 34px; }
+  .soc-gauge:has(#score-value.text-\[40px\]) #score-ring { opacity: 0; }
+  .soc-gauge .soc-eyebrow { margin-top: 6px; }
+  .soc-score-main { padding: 20px; min-width: 0; }
+  @media (min-width: 768px) { .soc-score-main { padding: 24px; } }
+  #risk-label { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border: 1px solid var(--soc-line); border-radius: 4px; background: var(--soc-bg); font-family: var(--soc-mono); font-size: 10px; letter-spacing: .1em; text-transform: uppercase; }
+  #risk-label.text-signal { background: #fef2f2; border-color: #fecaca; color: #dc2626; }
+  #risk-dot { width: 7px; height: 7px; border-radius: 2px; flex: none; }
+  #result-headline { margin-top: 12px; font-size: clamp(1.4rem, 2.6vw, 1.9rem); font-weight: 700; line-height: 1.15; letter-spacing: -0.03em; text-wrap: balance; }
+  #result-summary { margin-top: 10px; max-width: 44rem; font-size: 14px; line-height: 1.65; color: #475569; }
+  #result-summary > span { font-family: var(--soc-mono); font-size: 13px; font-weight: 500; color: var(--soc-ink); background: #f1f5f9; border-radius: 3px; padding: 1px 4px; overflow-wrap: anywhere; }
+  #coverage-note { margin-top: 14px; max-width: 44rem; padding: 10px 14px; border: 1px solid #fde68a; border-left: 3px solid #d97706; border-radius: 6px; background: #fffbeb; font-size: 13px; line-height: 1.55; color: #78350f; }
+  #coverage-retry { margin-top: 10px; }
+  .soc-counts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 18px; max-width: 32rem; }
+  .soc-counts > div { padding: 10px 12px; border: 1px solid var(--soc-line); border-radius: 6px; background: var(--soc-bg); min-width: 0; }
+  .soc-counts dt { display: flex; align-items: center; gap: 6px; }
+  #count-critical, #count-high, #count-medium { margin-top: 6px; font-family: var(--soc-mono); font-size: 26px; font-weight: 500; line-height: 1.1; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+  #count-critical.text-signal { color: var(--soc-signal); }
+  #count-critical.text-faint { color: #94a3b8; }
+  #count-high { color: #ea580c; }
+  #count-medium { color: #b45309; }
+  #count-high.is-zero, #count-medium.is-zero { color: #94a3b8; }
+
+  .soc-report { display: grid; gap: 16px; margin-top: 16px; align-items: start; }
+  @media (min-width: 1024px) { .soc-report { grid-template-columns: minmax(0, 1fr) 340px; } }
+  .soc-preview { overflow: hidden; min-width: 0; }
+  #findings-counter { padding: 3px 8px; border: 1px solid var(--soc-line); border-radius: 4px; background: var(--soc-bg); font-family: var(--soc-mono); font-size: 10px; letter-spacing: .1em; text-transform: uppercase; color: var(--soc-text); }
+  .soc-cols, #findings-grid article { display: grid; grid-template-columns: 76px minmax(0, 13rem) minmax(0, 1fr); column-gap: 12px; align-items: center; padding: 10px 16px; }
+  .soc-cols { padding-top: 8px; padding-bottom: 8px; background: var(--soc-bg); border-bottom: 1px solid var(--soc-line); font-family: var(--soc-mono); font-size: 10px; letter-spacing: .1em; text-transform: uppercase; color: var(--soc-muted); }
+  .soc-preview:has(#findings-grid:empty) .soc-cols { display: none; }
+  #findings-grid:empty::before { content: "No hay hallazgos que mostrar en la vista previa."; display: block; padding: 32px 16px; text-align: center; font-size: 13px; color: var(--soc-muted); }
+  #findings-grid article { row-gap: 10px; border-radius: 0; background: #fff; border-bottom: 1px solid var(--soc-line); }
+  #findings-grid article:last-child { border-bottom: 0; }
+  #findings-grid article > div:first-child { display: contents; }
+  #findings-grid [data-severity] {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 76px; height: 20px; padding: 0; border-radius: 4px; border: 1px solid var(--soc-line);
+    background: var(--soc-bg); color: #475569;
+    font-family: var(--soc-mono); font-size: 10px; font-weight: 500; letter-spacing: .06em; line-height: 1; text-transform: uppercase;
+  }
+  #findings-grid [data-severity].bg-signal { background: var(--soc-signal); border-color: var(--soc-signal); color: #fff; }
+  #findings-grid [data-severity].bg-ink { background: #fff7ed; border-color: #fed7aa; color: #c2410c; }
+  #findings-grid [data-severity].is-medium { background: #fffbeb; border-color: #fde68a; color: #b45309; }
+  #findings-grid [data-code] { font-family: var(--soc-mono); font-size: 11.5px; color: var(--soc-ink); overflow-wrap: anywhere; }
+  #findings-grid [data-title] { margin: 0; font-size: 13px; font-weight: 500; line-height: 1.45; letter-spacing: 0; color: var(--soc-text); overflow-wrap: anywhere; }
+  #findings-grid article > p { grid-column: 1 / 3; margin: 0; font-family: var(--soc-mono); font-size: 9.5px; letter-spacing: .08em; text-transform: uppercase; color: #64748b; }
+  #findings-grid article > p::after { content: " · bloqueado"; color: #94a3b8; }
+  #findings-grid article > div:not(:first-child) { grid-column: 3; margin: 0; filter: blur(1.5px); opacity: .7; user-select: none; pointer-events: none; }
+  #findings-grid article > div:not(:first-child) > span { height: 7px; margin-top: 0; background: #e2e8f0; border-radius: 2px; }
+  #findings-grid article > div:not(:first-child) > span + span { display: none; }
+  @media (max-width: 760px) {
+    .soc-cols { display: none; }
+    #findings-grid article { grid-template-columns: 76px minmax(0, 1fr); padding: 12px; }
+    #findings-grid [data-title] { grid-column: 1 / -1; }
+    #findings-grid article > div:not(:first-child) { display: none; }
   }
 
-  .faq-plus::before,
-  .faq-plus::after {
-    content: '';
-    position: absolute;
-    inset: 50% 0 auto;
-    height: 1.5px;
-    background: currentColor;
-    transform: translateY(-50%);
-  }
+  .soc-lock { overflow: hidden; border-radius: 8px; background: var(--soc-ink); color: #fff; }
+  .soc-lock-bar { display: flex; align-items: center; gap: 8px; padding: 10px 18px; border-bottom: 1px solid #1e293b; font-family: var(--soc-mono); font-size: 10px; letter-spacing: .12em; text-transform: uppercase; color: #cbd5e1; }
+  .soc-lock-bar .soc-dot { background: var(--soc-signal); }
+  .soc-lock-body { padding: 20px 18px; }
+  .soc-lock-icon { display: grid; place-items: center; width: 36px; height: 36px; border: 1px solid #334155; border-radius: 6px; background: #1e293b; }
+  .soc-lock h4 { margin-top: 14px; font-size: 18px; font-weight: 700; line-height: 1.25; letter-spacing: -0.02em; }
+  #lock-detail { margin-top: 8px; font-size: 13.5px; line-height: 1.6; color: #cbd5e1; }
+  .soc-lock ul { margin-top: 14px; border-top: 1px solid #1e293b; }
+  .soc-lock li { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid #1e293b; font-size: 13px; color: #e2e8f0; }
+  .soc-lock li::before { content: ""; width: 6px; height: 6px; border-radius: 1px; background: #94a3b8; flex: none; }
+  #unlock-btn { width: 100%; height: auto; min-height: 44px; margin-top: 18px; padding: 11px 14px; white-space: normal; text-align: center; }
+  #unlock-note { margin-top: 12px; text-align: center; font-family: var(--soc-mono); font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: #94a3b8; }
 
-  .faq-plus::after {
-    transform: translateY(-50%) rotate(90deg);
-    transition: transform .28s cubic-bezier(.16, 1, .3, 1), opacity .28s ease;
-  }
-
-  .faq-item[open] .faq-plus::after {
-    transform: translateY(-50%) rotate(90deg) scaleX(0);
-  }
+  .soc-footer { background: #fff; border-top: 1px solid var(--soc-line); padding: 32px 0 24px; }
+  .soc-footer-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 24px; }
+  .soc-footer-row p { margin-top: 12px; max-width: 30rem; font-size: 12.5px; line-height: 1.65; color: var(--soc-muted); }
+  .soc-footer ul { display: flex; flex-wrap: wrap; gap: 20px; }
+  .soc-legal { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--soc-line); font-family: var(--soc-mono); font-size: 10px; letter-spacing: .1em; text-transform: uppercase; color: var(--soc-muted); }
 
   @media (prefers-reduced-motion: reduce) {
-    .grid-bg::before { animation: none !important; }
     [data-anim] { opacity: 1 !important; }
     [data-anim].is-in { animation: none !important; }
     .ring, .bar, .faq-plus::after { transition: none !important; }
@@ -144,28 +392,23 @@
 </noscript>
 </head>
 
-<body class="min-h-dvh bg-paper font-sans text-ink antialiased selection:bg-ink selection:text-paper">
-
-<div class="grid-bg" aria-hidden="true"></div>
+<body class="min-h-dvh bg-slate-50 font-sans text-slate-900 antialiased selection:bg-slate-900 selection:text-white">
 
 <!-- ══════════════════════════  Encabezado  ══════════════════════════ -->
-<header class="sticky top-0 z-50 border-b border-line/70 bg-paper/80 backdrop-blur-xl">
-  <div class="mx-auto flex h-[72px] max-w-shell items-center justify-between px-6 lg:px-10">
-
-    <a href="index.html" class="group flex items-center gap-2.5 outline-none focus-visible:ring-4 focus-visible:ring-ink/10">
-      <img src="logo-zonguarn.svg" alt="" width="32" height="32" class="h-8 w-8 shrink-0 transition-transform group-hover:scale-105">
-      <span class="hidden text-[16px] font-bold tracking-[-0.025em] sm:inline">Zonguarn</span>
+<header class="soc-topbar">
+  <div class="soc-shell soc-topbar-inner">
+    <a href="index.html" class="soc-brand" aria-label="Zonguarn">
+      <img src="logo-zonguarn.svg" alt="" width="24" height="24">
+      <span>Zonguarn</span>
     </a>
 
-    <div class="flex items-center gap-3 md:gap-8">
-      <nav class="hidden items-center gap-9 md:flex" aria-label="Principal">
-        <a href="#diferenciador" class="text-[14px] font-medium text-muted outline-none transition hover:text-ink">Por qué Zonguarn</a>
-        <a href="precios.html" class="text-[14px] font-medium text-muted outline-none transition hover:text-ink">Precios</a>
-      </nav>
-      <div class="flex items-center gap-1 sm:gap-3">
-        <a href="login.html" class="rounded-xl px-2 py-2 text-[13px] font-medium text-muted outline-none transition hover:text-ink focus-visible:ring-4 focus-visible:ring-ink/10 sm:px-3 sm:text-[14px]">Iniciar sesión</a>
-        <a href="registro.html" class="inline-flex h-9 shrink-0 items-center justify-center rounded-xl bg-signal px-3 text-[13px] font-semibold tracking-[-0.01em] text-white shadow-[0_8px_24px_-10px_rgba(255,45,45,0.65)] outline-none transition hover:bg-signal/90 focus-visible:ring-4 focus-visible:ring-signal/25 active:scale-[0.99] sm:h-10 sm:px-4 sm:text-[14px]">Crear cuenta</a>
-      </div>
+    <nav class="soc-nav" aria-label="Principal">
+      <a href="#diferenciador" class="soc-link">Por qué Zonguarn</a>
+      <a href="precios.html" class="soc-link">Precios</a>
+    </nav>
+    <div class="soc-actions">
+      <a href="login.html" class="soc-btn soc-btn-sm soc-btn-ghost">Iniciar sesión</a>
+      <a href="registro.html" class="soc-btn soc-btn-sm soc-btn-primary">Crear cuenta</a>
     </div>
   </div>
 </header>
@@ -176,141 +419,153 @@
   <section id="view-landing">
 
     <!-- ───────────────  Hero  ─────────────── -->
-    <div id="escaneo" class="mx-auto max-w-shell scroll-mt-[72px] px-6 lg:px-10">
-      <div class="flex flex-col items-center py-24 text-center sm:py-32 lg:py-40">
+    <div id="escaneo">
+      <div class="soc-shell soc-hero">
+        <div class="min-w-0">
+          <p data-anim style="--d:0ms" class="soc-tag">
+            <span class="soc-dot" style="background: var(--soc-signal)" aria-hidden="true"></span>
+            Sin agentes · Sin acceso a su servidor
+          </p>
 
-        <p data-anim style="--d:0ms"
-           class="mb-10 inline-flex items-center gap-2.5 rounded-full bg-canvas px-4 py-2 font-mono text-[10px] uppercase tracking-[0.16em] text-muted">
-          Sin agentes · Sin acceso a su servidor
-        </p>
+          <h1 data-anim style="--d:70ms">
+            ¿Qué ve un atacante<br class="hidden sm:block"> de su empresa hoy?
+          </h1>
 
-        <h1 data-anim style="--d:70ms"
-            class="max-w-5xl text-balance text-[2.75rem] font-extrabold leading-[0.96] tracking-[-0.05em] sm:text-[4.5rem] lg:text-[5.5rem]">
-          ¿Qué ve un atacante<br class="hidden sm:block"> de su empresa hoy?
-        </h1>
+          <p data-anim style="--d:150ms" class="soc-lead">
+            El 43% de los ciberataques apunta a pequeñas empresas, y la puerta de entrada
+            casi siempre es algo que quedó expuesto sin que nadie se diera cuenta: un
+            certificado vencido, un puerto de base de datos abierto, un subdominio olvidado.
+            <span>Descúbralo antes que ellos.</span>
+          </p>
 
-        <p data-anim style="--d:150ms"
-           class="mt-9 max-w-2xl text-pretty text-[17px] leading-[1.65] text-muted sm:text-[19px]">
-          El 43% de los ciberataques apunta a pequeñas empresas, y la puerta de entrada
-          casi siempre es algo que quedó expuesto sin que nadie se diera cuenta: un
-          certificado vencido, un puerto de base de datos abierto, un subdominio olvidado.
-          <span class="font-medium text-ink">Descúbralo antes que ellos.</span>
-        </p>
+          <!-- Barra de auditoría -->
+          <form id="scan-form" data-anim style="--d:230ms" novalidate class="soc-card">
+            <div class="soc-console-bar" aria-hidden="true">
+              <span><i class="soc-dot"></i>Auditoría perimetral</span>
+              <span>4 módulos</span>
+            </div>
+            <div class="soc-console-body">
+              <div class="soc-scan-controls">
+                <div class="soc-scan-field">
+                  <label for="domain" class="sr-only">Dominio de su empresa</label>
+                  <span aria-hidden="true">https://</span>
+                  <input
+                    id="domain" name="domain" type="text" inputmode="url" autocomplete="url"
+                    spellcheck="false" placeholder="suempresa.com" aria-describedby="domain-error"
+                    class="soc-input">
+                </div>
 
-        <!-- Buscador -->
-        <form id="scan-form" data-anim style="--d:230ms" novalidate class="mt-14 w-full max-w-2xl">
-          <div class="flex flex-col gap-3 sm:flex-row">
-            <div class="relative flex-1">
-              <label for="domain" class="sr-only">Dominio de su empresa</label>
-              <span class="pointer-events-none absolute left-6 top-1/2 -translate-y-1/2 font-mono text-[13px] text-faint" aria-hidden="true">https://</span>
-              <input
-                id="domain" name="domain" type="text" inputmode="url" autocomplete="url"
-                spellcheck="false" placeholder="suempresa.com" aria-describedby="domain-error"
-                class="h-[62px] w-full rounded-2xl bg-canvas pl-[5.9rem] pr-5 text-[16px] font-medium tracking-[-0.01em] outline-none ring-1 ring-inset ring-transparent transition placeholder:font-normal placeholder:text-faint focus:bg-paper focus:ring-2 focus:ring-ink">
+                <button id="scan-btn" type="submit" class="soc-btn soc-btn-lg soc-btn-primary">
+                  Escanear
+                  <svg viewBox="0 0 20 20" class="h-4 w-4" fill="currentColor" aria-hidden="true">
+                    <path fill-rule="evenodd" d="M3 10a1 1 0 0 1 1-1h9.6L10 5.4a1 1 0 0 1 1.4-1.4l5.3 5.3a1 1 0 0 1 0 1.4L11.4 16a1 1 0 0 1-1.4-1.4L13.6 11H4a1 1 0 0 1-1-1z" clip-rule="evenodd"/>
+                  </svg>
+                </button>
+              </div>
+
+              <p id="domain-error" role="alert" class="hidden"></p>
             </div>
 
-            <button id="scan-btn" type="submit"
-              class="group inline-flex h-[62px] shrink-0 items-center justify-center gap-2.5 rounded-2xl bg-signal px-9 text-[15px] font-semibold tracking-[-0.01em] text-white shadow-[0_8px_24px_-10px_rgba(255,45,45,0.65)] outline-none transition hover:bg-signal/90 focus-visible:ring-4 focus-visible:ring-signal/25 active:scale-[0.99]">
-              Escanear
-              <svg viewBox="0 0 20 20" class="h-4 w-4 transition-transform group-hover:translate-x-1" fill="currentColor" aria-hidden="true">
-                <path fill-rule="evenodd" d="M3 10a1 1 0 0 1 1-1h9.6L10 5.4a1 1 0 0 1 1.4-1.4l5.3 5.3a1 1 0 0 1 0 1.4L11.4 16a1 1 0 0 1-1.4-1.4L13.6 11H4a1 1 0 0 1-1-1z" clip-rule="evenodd"/>
-              </svg>
-            </button>
+            <div class="soc-console-foot">
+              <p>Gratis · Resultado en menos de 60 segundos</p>
+              <p>TLS · HTTP · Puertos · DNS</p>
+            </div>
+          </form>
+        </div>
+
+        <figure class="soc-card soc-sample" aria-label="Ejemplo ilustrativo de un resultado">
+          <div class="soc-card-head">
+            <span class="soc-card-title soc-mono">ejemplo.com</span>
+            <span class="soc-tag">Ejemplo</span>
           </div>
-
-          <p id="domain-error" role="alert" class="mt-3 hidden text-left font-mono text-[12px] text-signal"></p>
-
-          <p class="mt-5 text-left font-mono text-[11px] uppercase tracking-[0.14em] text-faint sm:text-center">
-            Gratis · Resultado en menos de 60 segundos
-          </p>
-        </form>
+          <div class="soc-sample-kpis">
+            <div><span class="soc-eyebrow">Score</span><b style="color: var(--soc-signal)">54</b></div>
+            <div><span class="soc-eyebrow">Críticos</span><b style="color: var(--soc-signal)">1</b></div>
+            <div><span class="soc-eyebrow">Altos</span><b style="color: #ea580c">1</b></div>
+            <div><span class="soc-eyebrow">Medios</span><b style="color: #b45309">1</b></div>
+          </div>
+          <div class="soc-sample-row">
+            <span class="soc-pill is-critical">Crítico</span>
+            <code>SSL_CERT_EXPIRED</code>
+            <p>El certificado de <span class="soc-token">ejemplo.com</span> está vencido</p>
+          </div>
+          <div class="soc-sample-row">
+            <span class="soc-pill is-high">Alto</span>
+            <code>HDR_HSTS_MISSING</code>
+            <p>El sitio no envía el encabezado HSTS</p>
+          </div>
+          <div class="soc-sample-row">
+            <span class="soc-pill is-medium">Medio</span>
+            <code>HDR_CSP_MISSING</code>
+            <p>El sitio no define una Content-Security-Policy</p>
+          </div>
+          <figcaption class="soc-sample-foot">Vista ilustrativa · datos de muestra</figcaption>
+        </figure>
       </div>
     </div>
 
     <!-- ───────────────  Alineación metodológica  ─────────────── -->
-    <div data-anim style="--d:330ms" class="bg-canvas py-16 sm:py-20">
-      <div class="mx-auto max-w-shell px-6 lg:px-10">
-        <p class="mb-12 text-center font-mono text-[10px] uppercase tracking-[0.22em] text-faint">
-          Hallazgos mapeados contra estándares
-        </p>
+    <div data-anim style="--d:330ms" class="soc-standards">
+      <div class="soc-shell">
+        <p class="soc-eyebrow">Hallazgos mapeados contra estándares</p>
 
-        <ul class="grid gap-10 sm:grid-cols-2 lg:grid-cols-4 lg:gap-0">
-          <li class="lg:pr-8">
-            <p class="text-[17px] leading-snug tracking-[-0.03em] text-muted sm:text-[18px]">
-              Alineado a <span class="font-bold text-ink">OWASP Top 10</span>
-            </p>
-            <p class="mt-2.5 font-mono text-[9px] uppercase tracking-[0.16em] text-faint">
-              Riesgos de Aplicación Web
-            </p>
+        <ul>
+          <li>
+            <p>Alineado a <strong>OWASP Top 10</strong></p>
+            <p class="soc-eyebrow">Riesgos de Aplicación Web</p>
           </li>
-          <li class="lg:border-l lg:border-line lg:px-8">
-            <p class="text-[17px] leading-snug tracking-[-0.03em] text-muted sm:text-[18px]">
-              Mapeo referencial <span class="font-bold text-ink">NIST CSF</span>
-            </p>
-            <p class="mt-2.5 font-mono text-[9px] uppercase tracking-[0.16em] text-faint">
-              Cybersecurity Framework
-            </p>
+          <li>
+            <p>Mapeo referencial <strong>NIST CSF</strong></p>
+            <p class="soc-eyebrow">Cybersecurity Framework</p>
           </li>
-          <li class="lg:border-l lg:border-line lg:px-8">
-            <p class="text-[17px] leading-snug tracking-[-0.03em] text-muted sm:text-[18px]">
-              Basado en <span class="font-bold text-ink">CIS Controls</span>
-            </p>
-            <p class="mt-2.5 font-mono text-[9px] uppercase tracking-[0.16em] text-faint">
-              Controles Críticos de Seguridad
-            </p>
+          <li>
+            <p>Basado en <strong>CIS Controls</strong></p>
+            <p class="soc-eyebrow">Controles Críticos de Seguridad</p>
           </li>
-          <li class="lg:border-l lg:border-line lg:pl-8">
-            <p class="text-[17px] leading-snug tracking-[-0.03em] text-muted sm:text-[18px]">
-              Apoyo para cumplimiento <span class="font-bold text-ink">LFPDPPP</span>
-            </p>
-            <p class="mt-2.5 font-mono text-[9px] uppercase tracking-[0.16em] text-faint">
-              Protección de Datos · México
-            </p>
+          <li>
+            <p>Apoyo para cumplimiento <strong>LFPDPPP</strong></p>
+            <p class="soc-eyebrow">Protección de Datos · México</p>
           </li>
         </ul>
       </div>
     </div>
 
     <!-- ───────────────  Qué se audita  ─────────────── -->
-    <div class="mx-auto max-w-shell px-6 py-24 sm:py-32 lg:px-10">
-      <div data-anim style="--d:80ms" class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div class="rounded-3xl bg-canvas p-8">
-          <p class="font-mono text-[11px] tracking-[0.1em] text-faint">01</p>
-          <p class="mt-6 text-[16px] font-bold tracking-[-0.025em]">Certificados TLS</p>
-          <p class="mt-2 text-[14px] leading-relaxed text-muted">Vigencia, cadena y robustez criptográfica.</p>
-        </div>
-        <div class="rounded-3xl bg-canvas p-8">
-          <p class="font-mono text-[11px] tracking-[0.1em] text-faint">02</p>
-          <p class="mt-6 text-[16px] font-bold tracking-[-0.025em]">Cabeceras HTTP</p>
-          <p class="mt-2 text-[14px] leading-relaxed text-muted">HSTS, CSP y protección de tramas.</p>
-        </div>
-        <div class="rounded-3xl bg-canvas p-8">
-          <p class="font-mono text-[11px] tracking-[0.1em] text-faint">03</p>
-          <p class="mt-6 text-[16px] font-bold tracking-[-0.025em]">Puertos expuestos</p>
-          <p class="mt-2 text-[14px] leading-relaxed text-muted">Bases de datos y accesos remotos abiertos.</p>
-        </div>
-        <div class="rounded-3xl bg-canvas p-8">
-          <p class="font-mono text-[11px] tracking-[0.1em] text-faint">04</p>
-          <p class="mt-6 text-[16px] font-bold tracking-[-0.025em]">Subdominios</p>
-          <p class="mt-2 text-[14px] leading-relaxed text-muted">Superficie olvidada vía Certificate Transparency.</p>
+    <div class="soc-shell soc-section">
+      <div data-anim style="--d:80ms">
+        <p class="soc-eyebrow">Módulos de auditoría</p>
+        <div class="soc-modules">
+          <div class="soc-card soc-module">
+            <div class="soc-module-top"><span class="soc-index">01</span><code>ssl_tls</code></div>
+            <h3>Certificados TLS</h3>
+            <p>Vigencia, cadena y robustez criptográfica.</p>
+          </div>
+          <div class="soc-card soc-module">
+            <div class="soc-module-top"><span class="soc-index">02</span><code>security_headers</code></div>
+            <h3>Cabeceras HTTP</h3>
+            <p>HSTS, CSP y protección de tramas.</p>
+          </div>
+          <div class="soc-card soc-module">
+            <div class="soc-module-top"><span class="soc-index">03</span><code>exposed_ports</code></div>
+            <h3>Puertos expuestos</h3>
+            <p>Bases de datos y accesos remotos abiertos.</p>
+          </div>
+          <div class="soc-card soc-module">
+            <div class="soc-module-top"><span class="soc-index">04</span><code>subdomains</code></div>
+            <h3>Subdominios</h3>
+            <p>Superficie olvidada vía Certificate Transparency.</p>
+          </div>
         </div>
       </div>
     </div>
 
     <!-- ───────────────  Diferenciador  ─────────────── -->
-    <div id="diferenciador" class="mx-auto max-w-shell scroll-mt-24 px-6 pb-24 sm:pb-32 lg:px-10">
+    <div id="diferenciador" class="soc-shell soc-section">
       <div data-anim style="--d:80ms">
-        <div class="flex items-center gap-3.5">
-          <span class="h-px w-9 bg-ink/25" aria-hidden="true"></span>
-          <p class="font-mono text-[10px] uppercase tracking-[0.22em] text-muted">Por qué Zonguarn</p>
-        </div>
-
-        <div class="mt-8 grid gap-10 lg:grid-cols-12 lg:gap-16">
-          <h2 class="text-balance text-[2.25rem] font-extrabold leading-[1.02] tracking-[-0.05em] sm:text-[3.25rem] lg:col-span-7 lg:text-[3.75rem]">
-            Certeza, no una lista de sospechas.
-          </h2>
-
-          <p class="text-pretty text-[17px] leading-[1.7] text-muted lg:col-span-5 lg:pt-3">
+        <p class="soc-eyebrow">Por qué Zonguarn</p>
+        <div class="soc-split">
+          <h2 class="soc-h2">Certeza, no una lista de sospechas.</h2>
+          <p class="soc-copy">
             La mayoría de los escáneres entregan cientos de "posibles" hallazgos y le dejan a
             usted el trabajo de averiguar cuáles son reales. Ese ruido es la razón por la que
             casi nadie actúa sobre ellos. Zonguarn está construido al revés.
@@ -318,12 +573,11 @@
         </div>
       </div>
 
-      <div data-anim style="--d:160ms" class="mt-16 grid gap-4 md:grid-cols-2">
-
-        <div class="rounded-3xl bg-canvas p-9 sm:p-11">
-          <p class="font-mono text-[11px] tracking-[0.1em] text-faint">01</p>
-          <h3 class="mt-7 text-[21px] font-bold tracking-[-0.035em]">Reglas técnicas deterministas</h3>
-          <p class="mt-4 text-[15px] leading-[1.7] text-muted">
+      <div data-anim style="--d:160ms" class="soc-features">
+        <div class="soc-card soc-feature">
+          <span class="soc-index">01</span>
+          <h3>Reglas técnicas deterministas</h3>
+          <p class="soc-copy">
             Cada hallazgo es la salida de una regla dura sobre un dato observado: una fecha
             de expiración, un puerto que aceptó una conexión TCP, una cabecera ausente. No
             hay heurística ni puntuación probabilística. El mismo dominio produce siempre
@@ -331,30 +585,30 @@
           </p>
         </div>
 
-        <div class="rounded-3xl bg-canvas p-9 sm:p-11">
-          <p class="font-mono text-[11px] tracking-[0.1em] text-faint">02</p>
-          <h3 class="mt-7 text-[21px] font-bold tracking-[-0.035em]">Cero falsos positivos por diseño</h3>
-          <p class="mt-4 text-[15px] leading-[1.7] text-muted">
-            Cuando algo no se puede medir, el reporte lo declara <em class="not-italic font-medium text-ink">no
+        <div class="soc-card soc-feature">
+          <span class="soc-index">02</span>
+          <h3>Cero falsos positivos por diseño</h3>
+          <p class="soc-copy">
+            Cuando algo no se puede medir, el reporte lo declara <em>no
             evaluable</em> en lugar de inventar un veredicto. Un score en blanco es una
             respuesta honesta, y es exactamente lo que evita que su equipo persiga fantasmas.
           </p>
         </div>
 
-        <div class="rounded-3xl bg-canvas p-9 sm:p-11">
-          <p class="font-mono text-[11px] tracking-[0.1em] text-faint">03</p>
-          <h3 class="mt-7 text-[21px] font-bold tracking-[-0.035em]">La IA traduce, nunca diagnostica</h3>
-          <p class="mt-4 text-[15px] leading-[1.7] text-muted">
+        <div class="soc-card soc-feature">
+          <span class="soc-index">03</span>
+          <h3>La IA traduce, nunca diagnostica</h3>
+          <p class="soc-copy">
             El modelo recibe hallazgos ya confirmados y los explica en lenguaje de negocio.
             No puede agregar uno ni cambiar su severidad: el código valida su respuesta
             contra la lista de hallazgos reales y descarta cualquier cosa que invente.
           </p>
         </div>
 
-        <div class="rounded-3xl bg-canvas p-9 sm:p-11">
-          <p class="font-mono text-[11px] tracking-[0.1em] text-faint">04</p>
-          <h3 class="mt-7 text-[21px] font-bold tracking-[-0.035em]">Evidencia auditable en cada línea</h3>
-          <p class="mt-4 text-[15px] leading-[1.7] text-muted">
+        <div class="soc-card soc-feature">
+          <span class="soc-index">04</span>
+          <h3>Evidencia auditable en cada línea</h3>
+          <p class="soc-copy">
             Todo hallazgo carga los datos crudos que lo sustentan. Su técnico puede
             reproducir la conclusión en un minuto, y usted no tiene que confiar en nuestra
             palabra para justificar el gasto de remediarlo.
@@ -363,44 +617,32 @@
       </div>
     </div>
 
-
     <!-- ───────────────  Preguntas frecuentes  ─────────────── -->
-    <div id="faq" class="mx-auto max-w-shell scroll-mt-24 px-6 pb-24 sm:pb-32 lg:px-10">
+    <div id="faq" class="soc-shell soc-section">
       <div data-anim style="--d:80ms">
-        <div class="flex items-center gap-3.5">
-          <span class="h-px w-9 bg-ink/25" aria-hidden="true"></span>
-          <p class="font-mono text-[10px] uppercase tracking-[0.22em] text-muted">FAQ</p>
-        </div>
-
-        <h2 class="mt-8 max-w-3xl text-balance text-[2.25rem] font-extrabold leading-[1.02] tracking-[-0.05em] sm:text-[3.25rem] lg:text-[3.75rem]">
-          Preguntas frecuentes
-        </h2>
+        <p class="soc-eyebrow">FAQ</p>
+        <h2 class="soc-h2">Preguntas frecuentes</h2>
       </div>
 
-      <div data-anim style="--d:160ms" class="mt-14 border-t border-line">
-
-        <details class="faq-item border-b border-line">
-          <summary class="flex cursor-pointer items-center justify-between gap-6 py-7 text-left outline-none transition hover:text-ink/80 focus-visible:ring-4 focus-visible:ring-ink/10 sm:py-8">
-            <span class="text-[17px] font-semibold leading-snug tracking-[-0.025em] sm:text-[19px]">
-              ¿El escaneo puede afectar el rendimiento de mi página o servidor?
-            </span>
-            <span class="faq-plus text-faint" aria-hidden="true"></span>
+      <div data-anim style="--d:160ms" class="soc-card soc-faq">
+        <details class="faq-item">
+          <summary>
+            <span>¿El escaneo puede afectar el rendimiento de mi página o servidor?</span>
+            <span class="faq-plus" aria-hidden="true"></span>
           </summary>
-          <p class="max-w-2xl pb-8 text-[15px] leading-[1.75] text-muted sm:pb-10">
+          <p>
             No. Zonguarn es 100% no intrusivo y opera sin agentes. Únicamente analiza
             información que ya está expuesta públicamente en internet y no realiza
             ataques simulados que saturen su infraestructura.
           </p>
         </details>
 
-        <details class="faq-item border-b border-line">
-          <summary class="flex cursor-pointer items-center justify-between gap-6 py-7 text-left outline-none transition hover:text-ink/80 focus-visible:ring-4 focus-visible:ring-ink/10 sm:py-8">
-            <span class="text-[17px] font-semibold leading-snug tracking-[-0.025em] sm:text-[19px]">
-              ¿Necesito conocimientos técnicos para entender el reporte?
-            </span>
-            <span class="faq-plus text-faint" aria-hidden="true"></span>
+        <details class="faq-item">
+          <summary>
+            <span>¿Necesito conocimientos técnicos para entender el reporte?</span>
+            <span class="faq-plus" aria-hidden="true"></span>
           </summary>
-          <p class="max-w-2xl pb-8 text-[15px] leading-[1.75] text-muted sm:pb-10">
+          <p>
             En absoluto. Nuestro motor técnico recopila la evidencia en crudo, pero
             nuestra capa de IA la traduce automáticamente a un reporte ejecutivo en
             lenguaje de negocio. Está diseñado para que directores y gerentes tomen
@@ -408,14 +650,12 @@
           </p>
         </details>
 
-        <details class="faq-item border-b border-line">
-          <summary class="flex cursor-pointer items-center justify-between gap-6 py-7 text-left outline-none transition hover:text-ink/80 focus-visible:ring-4 focus-visible:ring-ink/10 sm:py-8">
-            <span class="text-[17px] font-semibold leading-snug tracking-[-0.025em] sm:text-[19px]">
-              ¿Qué pasa si el escáner encuentra una vulnerabilidad crítica?
-            </span>
-            <span class="faq-plus text-faint" aria-hidden="true"></span>
+        <details class="faq-item">
+          <summary>
+            <span>¿Qué pasa si el escáner encuentra una vulnerabilidad crítica?</span>
+            <span class="faq-plus" aria-hidden="true"></span>
           </summary>
-          <p class="max-w-2xl pb-8 text-[15px] leading-[1.75] text-muted sm:pb-10">
+          <p>
             El reporte le entregará la evidencia auditable exacta de dónde está la
             falla y a qué estándar internacional incumple (ej. OWASP, NIST). Usted
             podrá entregar este documento directamente a su equipo técnico o agencia
@@ -423,14 +663,12 @@
           </p>
         </details>
 
-        <details class="faq-item border-b border-line">
-          <summary class="flex cursor-pointer items-center justify-between gap-6 py-7 text-left outline-none transition hover:text-ink/80 focus-visible:ring-4 focus-visible:ring-ink/10 sm:py-8">
-            <span class="text-[17px] font-semibold leading-snug tracking-[-0.025em] sm:text-[19px]">
-              ¿Cuánto tiempo tarda en generarse el diagnóstico?
-            </span>
-            <span class="faq-plus text-faint" aria-hidden="true"></span>
+        <details class="faq-item">
+          <summary>
+            <span>¿Cuánto tiempo tarda en generarse el diagnóstico?</span>
+            <span class="faq-plus" aria-hidden="true"></span>
           </summary>
-          <p class="max-w-2xl pb-8 text-[15px] leading-[1.75] text-muted sm:pb-10">
+          <p>
             El análisis determinista se ejecuta en tiempo real. En menos de 60 segundos
             obtendrá la matriz de hallazgos en pantalla y su reporte en formato PDF
             estará listo para descargar.
@@ -440,20 +678,16 @@
     </div>
 
     <!-- ───────────────  CTA final  ─────────────── -->
-    <div class="mx-auto max-w-shell px-6 py-32 sm:py-40 lg:px-10 lg:py-52">
-      <div data-anim style="--d:80ms" class="mx-auto flex max-w-3xl flex-col items-center text-center">
-        <h2 class="text-balance text-[2.25rem] font-extrabold leading-[1.02] tracking-[-0.05em] sm:text-[3.25rem] lg:text-[3.75rem]">
-          ¿Listo para ver lo que los atacantes ya saben?
-        </h2>
+    <div class="soc-shell">
+      <div data-anim style="--d:80ms" class="soc-final">
+        <div>
+          <h2>¿Listo para ver lo que los atacantes ya saben?</h2>
+          <p>Descubra sus vulnerabilidades expuestas en menos de 60 segundos.</p>
+        </div>
 
-        <p class="mt-7 max-w-xl text-pretty text-[17px] leading-[1.7] text-muted sm:text-[19px]">
-          Descubra sus vulnerabilidades expuestas en menos de 60 segundos.
-        </p>
-
-        <a id="cta-scan" href="#escaneo"
-          class="group mt-12 inline-flex h-[62px] items-center justify-center gap-2.5 rounded-2xl bg-signal px-9 text-[15px] font-semibold tracking-[-0.01em] text-white shadow-[0_8px_24px_-10px_rgba(255,45,45,0.65)] outline-none transition hover:bg-signal/90 focus-visible:ring-4 focus-visible:ring-signal/25 active:scale-[0.99]">
+        <a id="cta-scan" href="#escaneo" class="soc-btn soc-btn-lg soc-btn-primary">
           Iniciar escaneo gratuito
-          <svg viewBox="0 0 20 20" class="h-4 w-4 transition-transform group-hover:-translate-y-0.5" fill="currentColor" aria-hidden="true">
+          <svg viewBox="0 0 20 20" class="h-4 w-4" fill="currentColor" aria-hidden="true">
             <path fill-rule="evenodd" d="M10 17a1 1 0 0 1-1-1V6.4L5.4 10A1 1 0 0 1 4 8.6l5.3-5.3a1 1 0 0 1 1.4 0L16 8.6A1 1 0 1 1 14.6 10L11 6.4V16a1 1 0 0 1-1 1z" clip-rule="evenodd"/>
           </svg>
         </a>
@@ -462,37 +696,42 @@
   </section>
 
   <!-- ═════════════════  Estado de carga  ═════════════════ -->
-  <section id="view-loading" hidden class="flex min-h-[calc(100dvh-72px)] flex-col items-center justify-center px-6 py-20">
-    <div class="w-full max-w-md">
-
-      <p class="font-mono text-[10px] uppercase tracking-[0.22em] text-faint">Escaneando</p>
-      <p id="loading-host" class="mt-3 text-[30px] font-bold tracking-[-0.04em]">suempresa.com</p>
-
-      <div class="mt-10 h-[3px] w-full overflow-hidden rounded-full bg-line">
-        <div id="loading-bar" class="bar h-full rounded-full bg-ink" style="width:0%"></div>
+  <section id="view-loading" hidden class="soc-state">
+    <div class="soc-card">
+      <div class="soc-console-bar">
+        <span><i class="soc-dot" aria-hidden="true"></i>Escaneando</span>
+        <span>Perímetro externo</span>
       </div>
+      <div class="soc-state-body">
+        <p class="soc-eyebrow">Objetivo</p>
+        <p id="loading-host">suempresa.com</p>
 
-      <p id="loading-step" aria-live="polite" class="mt-6 font-mono text-[12px] text-muted">
-        Resolviendo DNS…
-      </p>
+        <div class="soc-track">
+          <div id="loading-bar" class="bar" style="width:0%"></div>
+        </div>
+
+        <p id="loading-step" aria-live="polite">
+          Resolviendo DNS…
+        </p>
+      </div>
 
       <!-- Las claves de `data-module` son las que emite el orquestador, para poder
            reflejar el estado real de cada modulo cuando llega la respuesta. -->
-      <ul id="loading-modules" class="mt-12 space-y-1">
-        <li class="flex items-center justify-between gap-4 rounded-xl px-4 py-3.5 odd:bg-canvas" data-module="ssl_tls">
-          <span class="text-[14px] font-medium tracking-[-0.015em]">Certificados TLS</span>
+      <ul id="loading-modules">
+        <li data-module="ssl_tls">
+          <span>Certificados TLS</span>
           <span class="font-mono text-[10px] uppercase tracking-[0.14em] text-faint" data-state>en cola</span>
         </li>
-        <li class="flex items-center justify-between gap-4 rounded-xl px-4 py-3.5 odd:bg-canvas" data-module="security_headers">
-          <span class="text-[14px] font-medium tracking-[-0.015em]">Cabeceras HTTP</span>
+        <li data-module="security_headers">
+          <span>Cabeceras HTTP</span>
           <span class="font-mono text-[10px] uppercase tracking-[0.14em] text-faint" data-state>en cola</span>
         </li>
-        <li class="flex items-center justify-between gap-4 rounded-xl px-4 py-3.5 odd:bg-canvas" data-module="exposed_ports">
-          <span class="text-[14px] font-medium tracking-[-0.015em]">Puertos expuestos</span>
+        <li data-module="exposed_ports">
+          <span>Puertos expuestos</span>
           <span class="font-mono text-[10px] uppercase tracking-[0.14em] text-faint" data-state>en cola</span>
         </li>
-        <li class="flex items-center justify-between gap-4 rounded-xl px-4 py-3.5 odd:bg-canvas" data-module="subdomains">
-          <span class="text-[14px] font-medium tracking-[-0.015em]">Subdominios</span>
+        <li data-module="subdomains">
+          <span>Subdominios</span>
           <span class="font-mono text-[10px] uppercase tracking-[0.14em] text-faint" data-state>en cola</span>
         </li>
       </ul>
@@ -500,190 +739,190 @@
   </section>
 
   <!-- ═════════════════  Estado de error  ═════════════════ -->
-  <section id="view-error" hidden class="flex min-h-[calc(100dvh-72px)] flex-col items-center justify-center px-6 py-20">
-    <div class="w-full max-w-lg">
-      <p class="inline-flex items-center gap-2 rounded-full bg-signal/[0.07] px-3.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.18em] text-signal">
-        <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-signal"></span>
-        <span id="error-code">Error</span>
-      </p>
+  <section id="view-error" hidden class="soc-state">
+    <div class="soc-card">
+      <div class="soc-state-body">
+        <p class="soc-error-code">
+          <span class="soc-dot" style="background: var(--soc-signal)"></span>
+          <span id="error-code">Error</span>
+        </p>
 
-      <h2 id="error-title" class="mt-7 text-balance text-[32px] font-extrabold leading-[1.04] tracking-[-0.045em] sm:text-[42px]">
-        No pudimos completar el escaneo
-      </h2>
+        <h2 id="error-title">No pudimos completar el escaneo</h2>
 
-      <p id="error-detail" class="mt-6 text-pretty text-[16px] leading-[1.7] text-muted"></p>
+        <p id="error-detail"></p>
 
-      <div class="mt-12 flex flex-col gap-3 sm:flex-row">
-        <button id="error-retry" type="button"
-          class="rounded-2xl bg-ink px-8 py-4 text-[15px] font-semibold tracking-[-0.01em] text-paper outline-none transition hover:bg-ink/88 focus-visible:ring-4 focus-visible:ring-ink/25 active:scale-[0.99]">
-          Reintentar
-        </button>
-        <button id="error-back" type="button"
-          class="rounded-2xl bg-canvas px-8 py-4 text-[15px] font-semibold tracking-[-0.01em] outline-none transition hover:bg-line focus-visible:ring-4 focus-visible:ring-ink/15 active:scale-[0.99]">
-          Volver al inicio
-        </button>
+        <div class="soc-state-actions">
+          <button id="error-retry" type="button" class="soc-btn soc-btn-dark">Reintentar</button>
+          <button id="error-back" type="button" class="soc-btn soc-btn-ghost">Volver al inicio</button>
+        </div>
       </div>
     </div>
   </section>
 
   <!-- ═════════════════  VISTA 2 · Resultados + paywall  ═════════════════ -->
-  <section id="view-results" hidden class="mx-auto max-w-shell px-6 py-20 sm:py-24 lg:px-10">
+  <section id="view-results" hidden class="soc-shell">
 
-    <button id="new-scan" type="button" data-anim style="--d:0ms"
-      class="group mb-14 inline-flex items-center gap-2 rounded-full bg-canvas px-4 py-2 font-mono text-[10px] uppercase tracking-[0.16em] text-muted outline-none transition hover:text-ink focus-visible:ring-4 focus-visible:ring-ink/10">
-      <svg viewBox="0 0 20 20" class="h-3.5 w-3.5 transition-transform group-hover:-translate-x-1" fill="currentColor" aria-hidden="true">
+    <button id="new-scan" type="button" data-anim style="--d:0ms" class="soc-btn soc-btn-sm soc-btn-ghost">
+      <svg viewBox="0 0 20 20" class="h-3.5 w-3.5" fill="currentColor" aria-hidden="true">
         <path fill-rule="evenodd" d="M17 10a1 1 0 0 1-1 1H6.4L10 14.6a1 1 0 0 1-1.4 1.4l-5.3-5.3a1 1 0 0 1 0-1.4L8.6 4A1 1 0 0 1 10 5.4L6.4 9H16a1 1 0 0 1 1 1z" clip-rule="evenodd"/>
       </svg>
       Escanear otro dominio
     </button>
 
     <!-- Score -->
-    <div data-anim style="--d:60ms" class="flex flex-col items-center gap-12 text-center md:flex-row md:items-center md:gap-20 md:text-left">
-
-      <div class="relative shrink-0">
-        <svg viewBox="0 0 132 132" class="h-[196px] w-[196px] -rotate-90" role="img" aria-labelledby="score-title">
-          <title id="score-title">Security Score: 54 de 100. Riesgo alto.</title>
-          <circle cx="66" cy="66" r="58" fill="none" stroke="#ececee" stroke-width="8"/>
-          <circle id="score-ring" cx="66" cy="66" r="58" fill="none" stroke="#ff2d2d" stroke-width="8"
-                  stroke-linecap="round" stroke-dasharray="364.4" stroke-dashoffset="364.4" class="ring"/>
-        </svg>
-        <div class="absolute inset-0 flex flex-col items-center justify-center">
-          <span id="score-value" class="text-[64px] font-extrabold leading-none tracking-[-0.055em] tabular-nums text-signal">0</span>
-          <span class="mt-2 font-mono text-[10px] uppercase tracking-[0.18em] text-faint">de 100</span>
+    <div data-anim style="--d:60ms" class="soc-card soc-scorecard">
+      <div class="soc-score-side">
+        <p class="soc-eyebrow">Security Score</p>
+        <div class="soc-gauge">
+          <svg viewBox="0 0 132 132" role="img" aria-labelledby="score-title">
+            <title id="score-title">Security Score: 54 de 100. Riesgo alto.</title>
+            <circle cx="66" cy="66" r="58" fill="none" stroke="#e2e8f0" stroke-width="8"/>
+            <circle id="score-ring" cx="66" cy="66" r="58" fill="none" stroke="#ff2d2d" stroke-width="8"
+                    stroke-linecap="round" stroke-dasharray="364.4" stroke-dashoffset="364.4" class="ring"/>
+          </svg>
+          <div>
+            <span id="score-value" class="text-[64px] font-extrabold leading-none tracking-[-0.055em] tabular-nums text-signal">0</span>
+            <span class="soc-eyebrow">de 100</span>
+          </div>
         </div>
       </div>
 
-      <div class="min-w-0">
+      <div class="soc-score-main">
         <p id="risk-label" class="inline-flex items-center gap-2 rounded-full bg-canvas px-3.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.16em] text-signal">
           <span id="risk-dot" class="h-1.5 w-1.5 shrink-0 rounded-full bg-signal"></span>
           <span id="risk-text">Riesgo alto</span>
         </p>
 
-        <h2 id="result-headline" class="mt-6 text-balance text-[32px] font-extrabold leading-[1.03] tracking-[-0.045em] sm:text-[46px]">
-          Vulnerabilidades críticas detectadas
-        </h2>
+        <h2 id="result-headline">Vulnerabilidades críticas detectadas</h2>
 
-        <p id="result-summary" class="mt-6 max-w-xl text-pretty text-[16px] leading-[1.7] text-muted">
+        <p id="result-summary">
           El análisis de <span id="result-domain" class="font-semibold text-ink">suempresa.com</span>
           confirmó los hallazgos mediante reglas técnicas deterministas.
         </p>
 
         <!-- Un HTTP 200 no significa que todo se pudo medir: si algun modulo no fue
              concluyente hay que decirlo, o el score se leeria como "seguro". -->
-        <p id="coverage-note" hidden
-           class="mt-5 max-w-xl rounded-2xl border-l-2 border-amber-400 bg-amber-50/60 py-3.5 pl-5 pr-4 text-[14px] leading-relaxed text-muted"></p>
-        <button id="coverage-retry" type="button" hidden
-          class="mt-4 rounded-2xl bg-ink px-6 py-3 text-[14px] font-semibold tracking-[-0.01em] text-paper outline-none transition hover:bg-ink/88 focus-visible:ring-4 focus-visible:ring-ink/25 active:scale-[0.99]">
+        <p id="coverage-note" hidden></p>
+        <button id="coverage-retry" type="button" hidden class="soc-btn soc-btn-dark">
           Reintentar análisis
         </button>
 
-        <dl class="mt-10 grid grid-cols-3 gap-3 sm:max-w-md">
-          <div class="rounded-2xl bg-canvas px-5 py-5">
-            <dt class="font-mono text-[9px] uppercase tracking-[0.14em] text-faint">Críticos</dt>
+        <dl class="soc-counts">
+          <div>
+            <dt class="soc-eyebrow"><i class="soc-dot" style="background: var(--soc-signal)" aria-hidden="true"></i>Críticos</dt>
             <dd id="count-critical" class="mt-2 text-[32px] font-extrabold leading-none tabular-nums text-faint">0</dd>
           </div>
-          <div class="rounded-2xl bg-canvas px-5 py-5">
-            <dt class="font-mono text-[9px] uppercase tracking-[0.14em] text-faint">Altos</dt>
-            <dd id="count-high" class="mt-2 text-[32px] font-extrabold leading-none tabular-nums">0</dd>
+          <div>
+            <dt class="soc-eyebrow"><i class="soc-dot" style="background: #ea580c" aria-hidden="true"></i>Altos</dt>
+            <dd id="count-high">0</dd>
           </div>
-          <div class="rounded-2xl bg-canvas px-5 py-5">
-            <dt class="font-mono text-[9px] uppercase tracking-[0.14em] text-faint">Medios</dt>
-            <dd id="count-medium" class="mt-2 text-[32px] font-extrabold leading-none tabular-nums text-muted">0</dd>
+          <div>
+            <dt class="soc-eyebrow"><i class="soc-dot" style="background: #d97706" aria-hidden="true"></i>Medios</dt>
+            <dd id="count-medium">0</dd>
           </div>
         </dl>
       </div>
     </div>
 
-    <!-- Paywall -->
-    <div data-anim style="--d:140ms" class="mt-20">
-      <div class="mb-7 flex items-baseline justify-between gap-4">
-        <h3 class="text-[22px] font-bold tracking-[-0.035em]">Hallazgos técnicos</h3>
-        <span id="findings-counter" class="font-mono text-[10px] uppercase tracking-[0.14em] text-faint">bloqueado</span>
-      </div>
+    <!-- Vista previa técnica + paywall -->
+    <div data-anim style="--d:140ms" class="soc-report">
+      <div class="soc-card soc-preview">
+        <div class="soc-card-head">
+          <h3 class="soc-card-title">Hallazgos técnicos</h3>
+          <span id="findings-counter">bloqueado</span>
+        </div>
 
-      <div class="relative">
-        <!-- Contenido fuera del arbol accesible y sin interaccion: el candado
-             debe ser la unica via, tambien con teclado y lector de pantalla.
+        <div class="soc-cols" aria-hidden="true">
+          <span>Severidad</span>
+          <span>Código</span>
+          <span>Hallazgo</span>
+        </div>
 
-             El impacto de negocio y el plan de accion salen como esqueletos y no
+        <!-- El impacto de negocio y el plan de accion salen como esqueletos y no
              como texto: esos campos los produce /api/v1/translate, que no se
              llama hasta que hay pago. El muro no es cosmetico, el dato no esta. -->
-        <div class="select-none blur-md pointer-events-none" aria-hidden="true">
-          <div id="findings-grid" class="grid gap-4 md:grid-cols-3"></div>
-        </div>
-
-        <!-- CTA de bloqueo -->
-        <div class="absolute inset-0 flex items-center justify-center p-4">
-          <div class="w-full max-w-[27rem] rounded-3xl bg-paper p-10 text-center shadow-[0_1px_2px_rgba(9,9,11,0.06),0_32px_80px_-28px_rgba(9,9,11,0.32)]">
-
-            <span class="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-ink">
-              <svg viewBox="0 0 24 24" class="h-5 w-5 text-paper" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <rect x="4.5" y="10.5" width="15" height="10.5" rx="1.5"/>
-                <path d="M8 10.5V7.4a4 4 0 0 1 8 0v3.1"/>
-              </svg>
-            </span>
-
-            <h4 class="mt-7 text-[23px] font-bold leading-tight tracking-[-0.04em]">
-              Reporte Completo Bloqueado
-            </h4>
-
-            <p id="lock-detail" class="mt-4 text-[14px] leading-[1.65] text-muted">
-              Todos los hallazgos con su evidencia técnica, el impacto real para su negocio
-              y los pasos exactos de remediación redactados por IA.
-            </p>
-
-            <a id="unlock-btn" href="precios"
-              class="mt-8 flex w-full items-center justify-center rounded-2xl bg-signal px-5 py-4 text-[14px] font-semibold leading-snug tracking-[-0.01em] text-white shadow-[0_8px_24px_-10px_rgba(255,45,45,0.65)] outline-none transition hover:bg-signal/90 focus-visible:ring-4 focus-visible:ring-signal/25 active:scale-[0.99]">
-              Desbloquear el reporte y la guía de remediación IA
-            </a>
-
-            <p id="unlock-note" role="status" class="mt-5 font-mono text-[10px] uppercase tracking-[0.14em] text-faint">
-              Pago único · Entrega en PDF · Sin suscripción
-            </p>
-          </div>
-        </div>
+        <div id="findings-grid"></div>
       </div>
+
+      <!-- CTA de bloqueo -->
+      <aside class="soc-lock">
+        <div class="soc-lock-bar"><i class="soc-dot" aria-hidden="true"></i>Acceso restringido</div>
+        <div class="soc-lock-body">
+          <span class="soc-lock-icon">
+            <svg viewBox="0 0 24 24" class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="4.5" y="10.5" width="15" height="10.5" rx="1.5"/>
+              <path d="M8 10.5V7.4a4 4 0 0 1 8 0v3.1"/>
+            </svg>
+          </span>
+
+          <h4>Reporte Completo Bloqueado</h4>
+
+          <p id="lock-detail">
+            Todos los hallazgos con su evidencia técnica, el impacto real para su negocio
+            y los pasos exactos de remediación redactados por IA.
+          </p>
+
+          <ul>
+            <li>Matriz completa con evidencia técnica</li>
+            <li>Impacto para su negocio</li>
+            <li>Plan de remediación redactado por IA</li>
+          </ul>
+
+          <a id="unlock-btn" href="precios" class="soc-btn soc-btn-primary">
+            Desbloquear el reporte y la guía de remediación IA
+          </a>
+
+          <p id="unlock-note" role="status">
+            Pago único · Entrega en PDF · Sin suscripción
+          </p>
+        </div>
+      </aside>
     </div>
   </section>
 </main>
 
-<footer class="border-t border-line bg-paper">
-  <div class="mx-auto max-w-shell px-6 pt-16 pb-10 lg:px-10 lg:pt-20">
-
-    <div class="grid gap-12 lg:grid-cols-12 lg:gap-16">
-
-      <div class="lg:col-span-7">
-        <a href="index.html" class="inline-flex items-center gap-2.5 outline-none transition hover:opacity-80 focus-visible:ring-4 focus-visible:ring-ink/10">
-          <img src="logo-zonguarn.svg" alt="" width="32" height="32" class="h-8 w-8 shrink-0">
-          <span class="text-[16px] font-bold tracking-[-0.025em]">Zonguarn</span>
+<footer class="soc-footer">
+  <div class="soc-shell">
+    <div class="soc-footer-row">
+      <div>
+        <a href="index.html" class="soc-brand">
+          <img src="logo-zonguarn.svg" alt="" width="24" height="24">
+          <span>Zonguarn</span>
         </a>
-        <p class="mt-5 max-w-md text-[13px] leading-[1.75] text-muted">
+        <p>
           Zonguarn analiza únicamente información expuesta públicamente en internet. Los
           hallazgos provienen de reglas técnicas deterministas; la capa de IA solo los
           traduce a lenguaje de negocio y nunca diagnostica por su cuenta.
         </p>
       </div>
 
-      <nav aria-label="Legal" class="lg:col-span-5 lg:justify-self-end">
-        <ul class="flex flex-col gap-3 sm:flex-row sm:gap-8 lg:flex-col lg:items-end lg:gap-3">
-          <li>
-            <a href="acerca-de.html" class="text-[14px] font-medium text-muted outline-none transition hover:text-ink focus-visible:ring-4 focus-visible:ring-ink/10">Acerca de</a>
-          </li>
-          <li>
-            <a href="privacidad.html" class="text-[14px] font-medium text-muted outline-none transition hover:text-ink focus-visible:ring-4 focus-visible:ring-ink/10">Privacidad</a>
-          </li>
-          <li>
-            <a href="terminos.html" class="text-[14px] font-medium text-muted outline-none transition hover:text-ink focus-visible:ring-4 focus-visible:ring-ink/10">Términos</a>
-          </li>
+      <nav aria-label="Legal">
+        <ul>
+          <li><a href="acerca-de.html" class="soc-link">Acerca de</a></li>
+          <li><a href="privacidad.html" class="soc-link">Privacidad</a></li>
+          <li><a href="terminos.html" class="soc-link">Términos</a></li>
         </ul>
       </nav>
     </div>
 
-    <p class="mt-16 border-t border-line pt-8 font-mono text-[11px] uppercase tracking-[0.14em] text-faint">
-      © 2026 Zonguarn. Todos los derechos reservados.
-    </p>
+    <p class="soc-legal">© 2026 Zonguarn. Todos los derechos reservados.</p>
   </div>
 </footer>
+
+<script>
+/* Solo presentación: distingue la severidad media y atenúa los conteos en cero. */
+(() => {
+  const grid = document.getElementById('findings-grid');
+  const counts = ['count-high', 'count-medium'].map((id) => document.getElementById(id));
+  const observer = new MutationObserver(() => {
+    grid.querySelectorAll('[data-severity]').forEach((pill) => {
+      pill.classList.toggle('is-medium', pill.textContent.trim() === 'Medio');
+    });
+    counts.forEach((node) => node.classList.toggle('is-zero', node.textContent.trim() === '0'));
+  });
+  [grid, ...counts].forEach((node) => observer.observe(node, { childList: true }));
+})();
+</script>
 
 <script>
 (() => {
