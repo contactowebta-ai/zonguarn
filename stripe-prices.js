@@ -3,7 +3,7 @@
  * La clave secreta vive en Cloud Functions (STRIPE_SECRET_KEY), nunca aquí.
  */
 export const STRIPE_PUBLISHABLE_KEY =
-  "pk_test_51U82pfGFXxTLsyWWnwAYsHr8DndV7OPd3xP5yQA9NhJaxC1C5x3pab2LjtdC93pUVTpmf9IG7uFnLeJqX9hFT3C600eDjdaqSo";
+  "pk_live_51U82pT8CGZFUw8pacX4W1GFRUxJ35c8kWUrAlgiiS7LgnxCbrkNk96qZcAoU4Ycx5zqohuRqd3MTdW3yQKIazGDF00lqDKhff0";
 
 export const STRIPE_PRODUCTS = {
   starter: "prod_VtbGasPtzYhAcM",
