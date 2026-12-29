@@ -129,7 +129,7 @@ class TestApplyCheckoutCompleted(unittest.TestCase):
             "payment_status": "paid",
             "amount_total": 1900,
             "currency": "usd",
-            "metadata": {"productId": "prod_VAH61vnYjVVezY"},
+            "metadata": {"productId": "prod_VtbGasPtzYhAcM"},
         }
 
         with mock.patch.object(stripe_billing, "_init_firebase", return_value=db):
@@ -157,7 +157,7 @@ class TestApplyCheckoutCompleted(unittest.TestCase):
             "payment_status": "paid",
             "amount_total": 1900,
             "currency": "usd",
-            "metadata": {"productId": "prod_VAH61vnYjVVezY"},
+            "metadata": {"productId": "prod_VtbGasPtzYhAcM"},
         }
 
         with mock.patch.object(stripe_billing, "_init_firebase", return_value=db):
@@ -177,7 +177,7 @@ class TestApplyCheckoutCompleted(unittest.TestCase):
             "customer_details": {"email": "msp@empresa.com"},
             "mode": "subscription",
             "subscription": "sub_99",
-            "metadata": {"productId": "prod_VAH72CuOqvoCPh"},
+            "metadata": {"productId": "prod_VtbHC03ofwbD4j"},
         }
 
         with mock.patch.object(stripe_billing, "_init_firebase", return_value=db):
@@ -204,7 +204,7 @@ class TestApplyCheckoutCompleted(unittest.TestCase):
             "customer_email": "pago@empresa.com",
             "mode": "subscription",
             "subscription": "sub_biz",
-            "metadata": {"catalogId": "prod_VAH72CuOqvoCPh"},
+            "metadata": {"catalogId": "prod_VtbHC03ofwbD4j"},
         }
 
         with mock.patch.object(stripe_billing, "_init_firebase", return_value=db), \
@@ -231,7 +231,7 @@ class TestSubscriptionEvents(unittest.TestCase):
                     {
                         "price": {
                             "id": "price_business",
-                            "product": "prod_VAH72CuOqvoCPh",
+                            "product": "prod_VtbHC03ofwbD4j",
                         }
                     }
                 ]
@@ -250,7 +250,7 @@ class TestSubscriptionEvents(unittest.TestCase):
         saved = store["customers/uid-2/subscriptions/sub_99"]
         self.assertEqual(saved["status"], "active")
         self.assertEqual(saved["stripeStatus"], "active")
-        self.assertEqual(saved["productId"], "prod_VAH72CuOqvoCPh")
+        self.assertEqual(saved["productId"], "prod_VtbHC03ofwbD4j")
         self.assertEqual(saved["currentPeriodEnd"], 1_800_000_000)
 
     def test_deleted_revoca_acceso_y_marca_cancelada(self):
@@ -465,8 +465,8 @@ class TestCreateBillingPortalSession(unittest.TestCase):
 class TestCheckoutPlanVerificado(unittest.TestCase):
     """El plan que se activa es siempre el del precio que se cobra."""
 
-    STARTER = "prod_VAH61vnYjVVezY"
-    AGENCIA = "prod_VAH7zokiIRrKaw"
+    STARTER = "prod_VtbGasPtzYhAcM"
+    AGENCIA = "prod_VtbHbWFZpjhbQx"
 
     def _checkout(self, price, **ids):
         with mock.patch.object(stripe_billing, "configure_stripe"), \
@@ -633,7 +633,7 @@ class TestCreateCheckoutSession(unittest.TestCase):
              mock.patch.object(
                  stripe_billing.stripe.Price,
                  "retrieve",
-                 return_value={"type": "recurring", "product": "prod_VAH72CuOqvoCPh"},
+                 return_value={"type": "recurring", "product": "prod_VtbHC03ofwbD4j"},
              ), \
              mock.patch.object(
                  stripe_billing.stripe.checkout.Session,
@@ -646,7 +646,7 @@ class TestCreateCheckoutSession(unittest.TestCase):
             result = stripe_billing.create_checkout_session(
                 uid="uid-1",
                 customer_email="pago@empresa.com",
-                product_id="prod_VAH72CuOqvoCPh",
+                product_id="prod_VtbHC03ofwbD4j",
                 success_url="https://app.example/dashboard.html?checkout=success",
                 cancel_url="https://app.example/paquetes.html?checkout=cancel",
             )

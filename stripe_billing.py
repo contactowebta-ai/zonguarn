@@ -23,9 +23,9 @@ from google.auth.exceptions import GoogleAuthError
 logger = logging.getLogger("zonguarn.stripe")
 
 PLAN_BY_PRODUCT = {
-    "prod_VAH61vnYjVVezY": "starter",
-    "prod_VAH72CuOqvoCPh": "business",
-    "prod_VAH7zokiIRrKaw": "agencia",
+    "prod_VtbGasPtzYhAcM": "starter",
+    "prod_VtbHC03ofwbD4j": "business",
+    "prod_VtbHbWFZpjhbQx": "agencia",
 }
 
 PLAN_RANK = {

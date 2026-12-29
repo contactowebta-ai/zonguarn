@@ -122,7 +122,7 @@ def _event(event_type, *, customer="cus_1", status="active", created=1_700_000_0
         "customer": customer,
         "status": status,
         "current_period_start": 1_700_000_100,
-        "metadata": extra.pop("metadata", {"productId": "prod_VAH72CuOqvoCPh"}),
+        "metadata": extra.pop("metadata", {"productId": "prod_VtbHC03ofwbD4j"}),
         **extra,
     }
     return {
@@ -454,7 +454,7 @@ class TestWebhookCheckoutExtremoAExtremo(unittest.TestCase):
                     "subscription": "sub_9",
                     "client_reference_id": "uid-1",
                     "payment_status": "paid",
-                    "metadata": {"productId": "prod_VAH7zokiIRrKaw"},
+                    "metadata": {"productId": "prod_VtbHbWFZpjhbQx"},
                 }
             },
         }
