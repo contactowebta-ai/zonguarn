@@ -6,9 +6,9 @@ export const STRIPE_PUBLISHABLE_KEY =
   "pk_test_51U82pfGFXxTLsyWWnwAYsHr8DndV7OPd3xP5yQA9NhJaxC1C5x3pab2LjtdC93pUVTpmf9IG7uFnLeJqX9hFT3C600eDjdaqSo";
 
 export const STRIPE_PRODUCTS = {
-  starter: "prod_VAH61vnYjVVezY",
-  business: "prod_VAH72CuOqvoCPh",
-  agencia: "prod_VAH7zokiIRrKaw",
+  starter: "prod_VtbGasPtzYhAcM",
+  business: "prod_VtbHC03ofwbD4j",
+  agencia: "prod_VtbHbWFZpjhbQx",
 };
 
 export const STRIPE_PRICES = STRIPE_PRODUCTS;
