@@ -222,6 +222,52 @@
   .soc-copy { font-size: 15px; line-height: 1.7; color: #475569; text-wrap: pretty; }
   .soc-copy em { font-style: normal; font-weight: 600; color: var(--soc-ink); }
 
+  /* ─── Precios en landing ─────────────────────────────────────────────── */
+  #precios { scroll-margin-top: calc(var(--soc-topbar) + 12px); padding-bottom: 8px; }
+  .soc-price-anchor {
+    margin-top: 14px; max-width: 40rem; font-size: 15px; line-height: 1.65; color: #475569;
+  }
+  .soc-plans { display: grid; gap: 16px; margin-top: 28px; }
+  @media (min-width: 960px) { .soc-plans { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  .soc-plan { display: flex; flex-direction: column; overflow: hidden; min-width: 0; }
+  .soc-plan.is-once { border-style: dashed; border-color: #cbd5e1; }
+  .soc-plan.is-featured { border: 2px solid var(--soc-ink); box-shadow: 0 18px 40px -24px rgba(15, 23, 42, .45); }
+  .soc-plan-bar {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 38px;
+    padding: 8px 20px; border-bottom: 1px solid var(--soc-line); background: var(--soc-bg);
+  }
+  .soc-plan.is-featured .soc-plan-bar { background: var(--soc-ink); border-bottom-color: var(--soc-ink); }
+  .soc-plan.is-featured .soc-plan-bar .soc-eyebrow { color: #cbd5e1; }
+  .soc-reco {
+    padding: 3px 7px; border-radius: 4px; background: var(--soc-signal); color: #fff;
+    font-family: var(--soc-mono); font-size: 10px; font-weight: 500; letter-spacing: .1em; text-transform: uppercase;
+  }
+  .soc-plan-body { display: flex; flex-direction: column; flex: 1; padding: 20px; }
+  .soc-plan h3 { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; }
+  .soc-plan-desc { margin-top: 6px; min-height: 42px; font-size: 13.5px; line-height: 1.55; color: #475569; }
+  .soc-price-row { display: flex; align-items: baseline; gap: 8px; margin-top: 18px; }
+  .soc-price { font-family: var(--soc-mono); font-size: 40px; font-weight: 500; line-height: 1; letter-spacing: -0.04em; color: var(--soc-ink); font-variant-numeric: tabular-nums; }
+  .soc-period { font-family: var(--soc-mono); font-size: 13px; color: var(--soc-muted); }
+  .soc-billing { margin-top: 14px; padding: 8px 10px; border: 1px solid var(--soc-line); border-radius: 6px; background: var(--soc-bg); font-size: 12.5px; line-height: 1.45; color: var(--soc-text); }
+  .soc-billing strong { font-weight: 600; color: var(--soc-ink); }
+  .soc-guarantee { margin-top: 10px; font-size: 12.5px; line-height: 1.5; color: var(--soc-muted); }
+  .soc-plan ul { flex: 1; margin: 18px 0 16px; padding: 16px 0 0; list-style: none; border-top: 1px solid var(--soc-line); display: flex; flex-direction: column; gap: 10px; }
+  .soc-plan li { position: relative; padding-left: 24px; font-size: 13.5px; line-height: 1.45; color: var(--soc-text); }
+  .soc-plan li::before { content: ""; position: absolute; left: 4px; top: 3px; width: 6px; height: 10px; border: solid var(--soc-ink); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+  .soc-plan.is-featured li::before { border-color: var(--soc-signal); }
+  .soc-plan .soc-btn { width: 100%; }
+  .soc-plan .soc-btn-ghost { border-color: var(--soc-ink); color: var(--soc-ink); }
+  .soc-plan .soc-btn-ghost:hover { background: var(--soc-ink); color: #fff; }
+  .soc-agency-roi { margin-top: 16px; padding: 22px 20px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px 24px; }
+  .soc-agency-roi h3 { max-width: 34rem; font-size: 18px; font-weight: 700; line-height: 1.25; letter-spacing: -0.02em; }
+  .soc-agency-roi p { margin-top: 8px; max-width: 36rem; font-size: 13.5px; line-height: 1.55; color: var(--soc-muted); }
+  .soc-agency-roi .soc-btn { flex: none; }
+  @media (min-width: 768px) { .soc-agency-roi { padding: 24px 28px; } }
+
+  .soc-whatsapp { margin-top: 16px; font-size: 13.5px; line-height: 1.55; color: var(--soc-muted); }
+  .soc-whatsapp a { font-weight: 600; color: var(--soc-ink); text-decoration: underline; text-underline-offset: 2px; }
+  .soc-footer .soc-whatsapp { margin-top: 12px; }
+
   .soc-standards { background: #fff; border-bottom: 1px solid var(--soc-line); padding: 28px 0; }
   .soc-standards ul { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; margin-top: 16px; }
   @media (min-width: 1024px) {
@@ -510,6 +556,89 @@
       </div>
     </div>
 
+    <!-- ───────────────  Precios  ─────────────── -->
+    <div id="precios" class="soc-shell soc-section">
+      <div data-anim style="--d:80ms">
+        <p class="soc-eyebrow">Precios</p>
+        <h2 class="soc-h2">Saber qué tienes expuesto, con un precio claro.</h2>
+        <p class="soc-price-anchor">Un incidente cuesta miles. Saber qué tienes expuesto cuesta $19.</p>
+      </div>
+
+      <div data-anim style="--d:140ms" class="soc-plans">
+        <article class="soc-card soc-plan is-once">
+          <div class="soc-plan-bar"><p class="soc-eyebrow">Pago único</p></div>
+          <div class="soc-plan-body">
+            <h3>Starter</h3>
+            <p class="soc-plan-desc">Desbloquear mi reporte</p>
+            <p class="soc-price-row">
+              <span class="soc-price">$19</span>
+              <span class="soc-period">USD</span>
+            </p>
+            <p class="soc-billing"><strong>Pago único.</strong> Sin cargos recurrentes.</p>
+            <p class="soc-guarantee">Garantía de 7 días.</p>
+            <ul>
+              <li>1 dominio</li>
+              <li>PDF ejecutivo</li>
+              <li>Plan de Acción IA</li>
+              <li>Garantía de 7 días</li>
+            </ul>
+            <a href="registro.html?next=paquetes.html" class="soc-btn soc-btn-lg soc-btn-ghost">Desbloquear mi reporte</a>
+          </div>
+        </article>
+
+        <article class="soc-card soc-plan is-featured">
+          <div class="soc-plan-bar">
+            <p class="soc-eyebrow">Suscripción</p>
+            <span class="soc-reco">Recomendado</span>
+          </div>
+          <div class="soc-plan-body">
+            <h3>Business</h3>
+            <p class="soc-plan-desc">Te avisamos cada semana</p>
+            <p class="soc-price-row">
+              <span class="soc-price">$89</span>
+              <span class="soc-period">USD/mes</span>
+            </p>
+            <p class="soc-billing"><strong>Suscripción.</strong> Se renueva cada mes.</p>
+            <ul>
+              <li>Monitoreo semanal automático</li>
+              <li>Alertas por correo</li>
+              <li>Re-escaneo bajo demanda</li>
+            </ul>
+            <a href="paquetes.html" class="soc-btn soc-btn-lg soc-btn-primary">Te avisamos cada semana</a>
+          </div>
+        </article>
+
+        <article class="soc-card soc-plan">
+          <div class="soc-plan-bar"><p class="soc-eyebrow">Canal MSP</p></div>
+          <div class="soc-plan-body">
+            <h3>Agencia</h3>
+            <p class="soc-plan-desc">Para quien vende seguridad a sus clientes</p>
+            <p class="soc-price-row">
+              <span class="soc-price">$259</span>
+              <span class="soc-period">USD/mes</span>
+            </p>
+            <p class="soc-billing"><strong>Suscripción.</strong> Se renueva cada mes.</p>
+            <ul>
+              <li>Hasta 25 dominios</li>
+              <li>Reportes con marca blanca</li>
+              <li>CRM de clientes</li>
+              <li>API Keys</li>
+            </ul>
+            <a href="paquetes.html" class="soc-btn soc-btn-lg soc-btn-dark">Elegir Agencia</a>
+          </div>
+        </article>
+      </div>
+
+      <div data-anim style="--d:200ms" class="soc-card soc-agency-roi">
+        <div>
+          <p class="soc-eyebrow">Agencias y MSP</p>
+          <h3>Convierte la seguridad en un servicio recurrente para tus clientes</h3>
+          <p>10 clientes × $100/mes = $1,000 de ingreso con una herramienta de $259/mes</p>
+        </div>
+        <a href="paquetes.html" class="soc-btn soc-btn-lg soc-btn-dark">Ver plan Agencia</a>
+      </div>
+    </div>
+
     <!-- ───────────────  Alineación metodológica  ─────────────── -->
     <div data-anim style="--d:330ms" class="soc-standards">
       <div class="soc-shell">
@@ -693,6 +822,9 @@
           </p>
         </details>
       </div>
+      <p class="soc-whatsapp">
+        <a href="https://wa.me/52TU_NUMERO?text=Hola%2C%20tengo%20una%20duda%20sobre%20Zonguarn" target="_blank" rel="noopener noreferrer">¿Dudas? Escríbenos por WhatsApp</a>
+      </p>
     </div>
 
     <!-- ───────────────  CTA final  ─────────────── -->
@@ -714,7 +846,7 @@
   </section>
 
   <!-- ═════════════════  Estado de carga  ═════════════════ -->
-  <section id="view-loading" hidden class="soc-state">
+  <section id="view-loading" hidden aria-hidden="true" class="soc-state">
     <div class="soc-card">
       <div class="soc-console-bar">
         <span><i class="soc-dot" aria-hidden="true"></i>Escaneando</span>
@@ -757,7 +889,7 @@
   </section>
 
   <!-- ═════════════════  Estado de error  ═════════════════ -->
-  <section id="view-error" hidden class="soc-state">
+  <section id="view-error" hidden aria-hidden="true" class="soc-state">
     <div class="soc-card">
       <div class="soc-state-body">
         <p class="soc-error-code">
@@ -778,7 +910,7 @@
   </section>
 
   <!-- ═════════════════  VISTA 2 · Resultados + paywall  ═════════════════ -->
-  <section id="view-results" hidden class="soc-shell">
+  <section id="view-results" hidden aria-hidden="true" class="soc-shell">
 
     <button id="new-scan" type="button" data-anim style="--d:0ms" class="soc-btn soc-btn-sm soc-btn-ghost">
       <svg viewBox="0 0 20 20" class="h-3.5 w-3.5" fill="currentColor" aria-hidden="true">
@@ -793,13 +925,13 @@
         <p class="soc-eyebrow">Security Score</p>
         <div class="soc-gauge">
           <svg viewBox="0 0 132 132" role="img" aria-labelledby="score-title">
-            <title id="score-title">Security Score: 54 de 100. Riesgo alto.</title>
+            <title id="score-title">Security Score pendiente.</title>
             <circle cx="66" cy="66" r="58" fill="none" stroke="#e2e8f0" stroke-width="8"/>
             <circle id="score-ring" cx="66" cy="66" r="58" fill="none" stroke="#ff2d2d" stroke-width="8"
                     stroke-linecap="round" stroke-dasharray="364.4" stroke-dashoffset="364.4" class="ring"/>
           </svg>
           <div>
-            <span id="score-value" class="text-[64px] font-extrabold leading-none tracking-[-0.055em] tabular-nums text-signal">0</span>
+            <span id="score-value" class="text-[64px] font-extrabold leading-none tracking-[-0.055em] tabular-nums text-signal">—</span>
             <span class="soc-eyebrow">de 100</span>
           </div>
         </div>
@@ -808,10 +940,10 @@
       <div class="soc-score-main">
         <p id="risk-label" class="inline-flex items-center gap-2 rounded-full bg-canvas px-3.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.16em] text-signal">
           <span id="risk-dot" class="h-1.5 w-1.5 shrink-0 rounded-full bg-signal"></span>
-          <span id="risk-text">Riesgo alto</span>
+          <span id="risk-text"></span>
         </p>
 
-        <h2 id="result-headline">Vulnerabilidades críticas detectadas</h2>
+        <h2 id="result-headline"></h2>
 
         <p id="result-summary">
           El análisis de <span id="result-domain" class="font-semibold text-ink">suempresa.com</span>
@@ -828,15 +960,15 @@
         <dl class="soc-counts">
           <div>
             <dt class="soc-eyebrow"><i class="soc-dot" style="background: var(--soc-signal)" aria-hidden="true"></i>Críticos</dt>
-            <dd id="count-critical" class="mt-2 text-[32px] font-extrabold leading-none tabular-nums text-faint">0</dd>
+            <dd id="count-critical" class="mt-2 text-[32px] font-extrabold leading-none tabular-nums text-faint"></dd>
           </div>
           <div>
             <dt class="soc-eyebrow"><i class="soc-dot" style="background: #ea580c" aria-hidden="true"></i>Altos</dt>
-            <dd id="count-high">0</dd>
+            <dd id="count-high"></dd>
           </div>
           <div>
             <dt class="soc-eyebrow"><i class="soc-dot" style="background: #d97706" aria-hidden="true"></i>Medios</dt>
-            <dd id="count-medium">0</dd>
+            <dd id="count-medium"></dd>
           </div>
         </dl>
       </div>
@@ -847,7 +979,7 @@
       <div class="soc-card soc-preview">
         <div class="soc-card-head">
           <h3 class="soc-card-title">Hallazgos técnicos</h3>
-          <span id="findings-counter">bloqueado</span>
+          <span id="findings-counter"></span>
         </div>
 
         <div class="soc-cols" aria-hidden="true">
@@ -914,6 +1046,9 @@
           Zonguarn analiza únicamente información expuesta públicamente en internet. Los
           hallazgos provienen de reglas técnicas deterministas; la capa de IA solo los
           traduce a lenguaje de negocio y nunca diagnostica por su cuenta.
+        </p>
+        <p class="soc-whatsapp">
+          <a href="https://wa.me/52TU_NUMERO?text=Hola%2C%20tengo%20una%20duda%20sobre%20Zonguarn" target="_blank" rel="noopener noreferrer">¿Dudas? Escríbenos por WhatsApp</a>
         </p>
       </div>
 
@@ -1037,6 +1172,31 @@
   function setVisible(section, visible) {
     section.hidden = !visible;
     section.style.display = visible ? '' : 'none';
+    section.setAttribute('aria-hidden', visible ? 'false' : 'true');
+    section.inert = !visible;
+  }
+
+  /* Si un escaneo falla, la vista de resultados no debe conservar el score
+     de ejemplo, conteos en cero ni una gravedad residual. */
+  function resetResultsSurface() {
+    lastReport = null;
+    scoreTitle.textContent = 'Security Score pendiente.';
+    scoreValue.textContent = '—';
+    scoreValue.className =
+      'text-[64px] font-extrabold leading-none tracking-[-0.055em] tabular-nums text-faint';
+    ring.style.strokeDashoffset = String(RING_LENGTH);
+    riskText.textContent = '';
+    headline.textContent = '';
+    summary.textContent = '';
+    resultHost.textContent = '';
+    coverage.hidden = true;
+    coverage.textContent = '';
+    coverageRetry.hidden = true;
+    counters.critical.textContent = '';
+    counters.high.textContent = '';
+    counters.medium.textContent = '';
+    findingsGrid.textContent = '';
+    findingsCounter.textContent = '';
   }
 
   function show(name) {
@@ -1197,6 +1357,17 @@
         throw new Error('La respuesta del servidor no es un reporte válido.');
       }
 
+      // Un 200 sin dominio ni score no es un reporte: no se pinta la vista
+      // de resultados con el score de ejemplo ni conteos en cero.
+      if (!payload.domain && payload.security_score == null && !payload.findings) {
+        const failure = new Error(
+          payload.detail || 'La respuesta del servidor no es un reporte válido.'
+        );
+        failure.status = response.status;
+        failure.code = payload.error;
+        throw failure;
+      }
+
       return payload;
     } finally {
       clearTimeout(abortTimer);
@@ -1288,6 +1459,7 @@
       detailEl.textContent = failure.message;
     }
 
+    resetResultsSurface();
     show('error');
     window.scrollTo({ top: 0, behavior: 'auto' });
   }
@@ -1599,6 +1771,8 @@
   setVisible(views.results, false);
   setVisible(views.error, false);
   setVisible(views.landing, true);
+  views.landing.removeAttribute('aria-hidden');
+  views.landing.inert = false;
   playEntrance(views.landing);
 })();
 </script>
